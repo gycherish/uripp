@@ -1,0 +1,28 @@
+Checks: >
+  bugprone-*,
+  performance-*,
+  modernize-*,
+  concurrency-*,
+  readability-identifier-naming,
+  readability-implicit-bool-conversion,
+  readability-redundant-inline-specifier,
+  -bugprone-easily-swappable-parameters
+FormatStyle: file
+HeaderFilterRegex: '(^|/)(include/uripp|src|tests)/'
+CheckOptions:
+  readability-identifier-naming.ClassCase: lower_case
+  readability-identifier-naming.StructCase: lower_case
+  readability-identifier-naming.EnumCase: lower_case
+  readability-identifier-naming.EnumConstantCase: lower_case
+  readability-identifier-naming.FunctionCase: lower_case
+  readability-identifier-naming.VariableCase: lower_case
+  readability-identifier-naming.ParameterCase: lower_case
+  readability-identifier-naming.NamespaceCase: lower_case
+  readability-identifier-naming.ConceptCase: lower_case
+  readability-identifier-naming.TemplateParameterCase: CamelCase
+  readability-identifier-naming.PrivateMemberPrefix: m_
+  readability-identifier-naming.ProtectedMemberPrefix: m_
+  readability-identifier-naming.PublicMemberCase: lower_case
+  readability-identifier-naming.TypeAliasCase: lower_case
+  readability-identifier-naming.TypedefCase: lower_case
+  readability-implicit-bool-conversion.AllowPointerConditions: true
