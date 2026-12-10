@@ -4,6 +4,7 @@ local unit_test_files = {"*_test.cpp|constexpr_test.cpp|conformance_test.cpp"}
 
 local function gtest_target()
     set_kind("binary")
+    set_default(false)
     add_deps("uripp")
     add_packages("gtest")
     if is_plat("windows") then
