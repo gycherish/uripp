@@ -120,4 +120,23 @@ TEST(ip_address, ipv6_text_is_at_most_39_bytes) {
     EXPECT_EQ(from_groups({0, 0, 0, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF}).to_string(), "::ffff:255.255.255.255");
 }
 
+TEST(ip_address, write_gives_the_text_of_to_string) {
+    using uripp::detail::write_ipv4;
+    using uripp::detail::write_ipv6;
+    for (const std::uint32_t value : {0U, 1U, 0x7F000001U, 0xC0000201U, 0x0A0B0C0DU, 0xFFFFFFFFU}) {
+        const ipv4_address address{value};
+        std::array<char, 15> out{};
+        const char* const end = write_ipv4(address, out.data());
+        EXPECT_EQ((std::string_view{out.data(), static_cast<std::size_t>(end - out.data())}), address.to_string());
+    }
+    for (const auto& groups : std::vector<std::array<std::uint16_t, 8>>{{0, 0, 0, 0, 0, 0, 0, 0},
+             {0x1111, 0x2222, 0x3333, 0x4444, 0x5555, 0x6666, 0x7777, 0x8888}, {0, 0, 0, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF},
+             {0x2001, 0xDB8, 0, 0, 1, 0, 0, 1}}) {
+        const ipv6_address address = from_groups(groups);
+        std::array<char, 39> out{};
+        const char* const end = write_ipv6(address, out.data());
+        EXPECT_EQ((std::string_view{out.data(), static_cast<std::size_t>(end - out.data())}), address.to_string());
+    }
+}
+
 } // namespace

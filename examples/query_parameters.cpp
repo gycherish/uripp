@@ -1,8 +1,9 @@
-// Query parameters: read the query as a list of parameters under rules the caller chooses: the separators, what
-// '+' means, and whether keys ignore case.
+// Query parameters: read and edit the query as a list of parameters under rules the caller chooses: the separators,
+// what '+' means, and whether keys ignore case.
 
 #include "uripp.hpp"
 
+#include <cstddef>
 #include <format>
 #include <iostream>
 #include <string_view>
@@ -50,5 +51,29 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     if (!all) {
         std::cout << std::format("to_vector with a limit of 3: {}\n", make_error_code(all.error()).message());
     }
-    return 0;
+
+    // Editing needs a uripp::uri; its params(rules) is then a params_ref, and each change rewrites only the query.
+    // set keeps the first match where it is and removes the others; erase by key removes every match.
+    uripp::uri search{*uri};
+    uripp::params_ref edit = search.params(form);
+    if (!edit.set_decoded("tag", "c++ 26") || !edit.append_decoded("page", "2")) {
+        return 1;
+    }
+    edit.erase("LANG");
+    // An original form is validated: '&' would split the value into another parameter.
+    const auto invalid = edit.set("q", "a&b");
+    if (invalid || search.text() != "https://example.com/search?q=uri+parsing&tag=c%2B%2B+26&flag&page=2") {
+        return 1;
+    }
+    std::cout << std::format(
+        "edited: {}; set(\"q\", \"a&b\"): {}\n", search, make_error_code(invalid.error()).message());
+
+    // Erasing the last parameters removes the query with its '?'.
+    auto single = uripp::uri::parse("https://example.com/?a=1&a=2#top");
+    if (!single) {
+        return 1;
+    }
+    const std::size_t erased = single->params().erase("a");
+    std::cout << std::format("erased {} parameters: {}\n", erased, *single);
+    return erased == 2 && single->text() == "https://example.com/#top" ? 0 : 1;
 }

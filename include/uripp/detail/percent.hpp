@@ -125,6 +125,24 @@ constexpr auto decoded_equals(
     return k == bytes.size();
 }
 
+/// Whether two validated texts decode to the same bytes, under the rules of decoded_equals. When `b` decodes to some
+/// bytes under them, this holds exactly when decoded_equals(a, those bytes, ...) does.
+constexpr auto decoded_texts_equal(
+    std::string_view a, std::string_view b, bool plus_as_space, bool ignore_case) noexcept -> bool {
+    std::size_t i = 0;
+    std::size_t j = 0;
+    while (i < a.size() && j < b.size()) {
+        const decoded_byte x = decode_at(a, i, plus_as_space);
+        const decoded_byte y = decode_at(b, j, plus_as_space);
+        if (ignore_case ? ascii_to_lower(x.value) != ascii_to_lower(y.value) : x.value != y.value) {
+            return false;
+        }
+        i = x.next;
+        j = y.next;
+    }
+    return i == a.size() && j == b.size();
+}
+
 /// Appends validated text to `out`. A "%XX" that encodes an unreserved byte is written as that byte when
 /// `decode_unreserved`; any other "%XX" gets uppercase hexadecimal digits when `uppercase_hex`; every other byte is
 /// copied. Decoding unreserved bytes never yields a delimiter, so component boundaries do not move.
@@ -196,6 +214,30 @@ constexpr auto encoded_length(std::string_view bytes, const charset& allowed, bo
         return largest;
     }
     return size + (2 * percent);
+}
+
+/// Writes the encoded form of `bytes` at `out`, by the rules of encoding_of, and returns the end of what it wrote.
+/// Precondition: `out` has encoded_length(bytes, allowed, space_as_plus) writable bytes that do not overlap `bytes`.
+constexpr auto encode_into(char* out, std::string_view bytes, const charset& allowed, bool space_as_plus) noexcept
+    -> char* {
+    for (const char c : bytes) {
+        switch (encoding_of(c, allowed, space_as_plus)) {
+        case byte_encoding::plus:
+            *out++ = '+';
+            break;
+        case byte_encoding::literal:
+            *out++ = c;
+            break;
+        case byte_encoding::percent: {
+            const unsigned int b = static_cast<unsigned char>(c);
+            *out++ = '%';
+            *out++ = hex_upper(b >> 4U);
+            *out++ = hex_upper(b & 0xFU);
+            break;
+        }
+        }
+    }
+    return out;
 }
 
 } // namespace uripp::detail

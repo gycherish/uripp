@@ -8,8 +8,10 @@ namespace uripp::detail {
 /// parsed or validated, and so check nothing, and the offset table of a URI object. Each such type names `access` as
 /// its friend; only the library calls it.
 struct access {
-    /// Constructs a `T` from `args` with a constructor of `T` that may be private.
-    template <class T, class... Args> [[nodiscard]] static constexpr auto construct(Args&&... args) noexcept -> T {
+    /// Constructs a `T` from `args` with a constructor of `T` that may be private; noexcept when that constructor is.
+    template <class T, class... Args>
+    [[nodiscard]] static constexpr auto construct(Args&&... args) noexcept(noexcept(T{std::forward<Args>(args)...}))
+        -> T {
         return T{std::forward<Args>(args)...};
     }
 

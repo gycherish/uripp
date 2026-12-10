@@ -32,17 +32,7 @@ public:
     }
 
     /// Dotted decimal without leading zeros, such as "192.0.2.1"; at most 15 bytes.
-    [[nodiscard]] auto to_string() const -> std::string {
-        std::string out;
-        out.reserve(15);
-        for (std::size_t i = 0; i < m_bytes.size(); ++i) {
-            if (i > 0) {
-                out.push_back('.');
-            }
-            append_decimal(out, m_bytes[i]);
-        }
-        return out;
-    }
+    [[nodiscard]] auto to_string() const -> std::string;
 
     friend constexpr auto operator==(const ipv4_address& a, const ipv4_address& b) noexcept -> bool = default;
     /// Byte by byte, which is the order of the numbers.
@@ -50,17 +40,6 @@ public:
         -> std::strong_ordering = default;
 
 private:
-    /// Appends the decimal digits of `value`, without leading zeros.
-    static auto append_decimal(std::string& out, std::uint8_t value) -> void {
-        if (value >= 100) {
-            out.push_back(static_cast<char>('0' + (value / 100)));
-        }
-        if (value >= 10) {
-            out.push_back(static_cast<char>('0' + ((value / 10) % 10)));
-        }
-        out.push_back(static_cast<char>('0' + (value % 10)));
-    }
-
     std::array<std::uint8_t, 4> m_bytes{};
 };
 
@@ -78,87 +57,119 @@ public:
     /// The RFC 5952 text, without brackets: leading zeros dropped, the longest run of two or more zero groups (the
     /// first of equal runs) written "::", lowercase hexadecimal; an IPv4-mapped address (::ffff:0:0/96) ends in
     /// dotted decimal, as "::ffff:192.0.2.1".
-    [[nodiscard]] auto to_string() const -> std::string {
-        std::string out;
-        out.reserve(39);
-        if (is_ipv4_mapped()) {
-            out.append("::ffff:");
-            // At most 15 bytes, which fit the small-string buffer of every standard library: no allocation.
-            out.append(ipv4_address{std::array<std::uint8_t, 4>{m_bytes[12], m_bytes[13], m_bytes[14], m_bytes[15]}}
-                    .to_string());
-            return out;
-        }
-        std::array<unsigned int, 8> groups{};
-        for (std::size_t i = 0; i < groups.size(); ++i) {
-            groups[i] = (static_cast<unsigned int>(m_bytes[2 * i]) << 8U) | m_bytes[(2 * i) + 1];
-        }
-        // The longest run of zero groups, the first of equal ones; a single zero group is not compressed.
-        std::size_t best_start = groups.size();
-        std::size_t best_length = 1;
-        for (std::size_t i = 0; i < groups.size();) {
-            if (groups[i] != 0) {
-                ++i;
-                continue;
-            }
-            std::size_t end = i;
-            while (end < groups.size() && groups[end] == 0) {
-                ++end;
-            }
-            if (end - i > best_length) {
-                best_start = i;
-                best_length = end - i;
-            }
-            i = end;
-        }
-        bool colon_needed = false;
-        for (std::size_t i = 0; i < groups.size();) {
-            if (i == best_start) {
-                out.append("::");
-                colon_needed = false;
-                i += best_length;
-                continue;
-            }
-            if (colon_needed) {
-                out.push_back(':');
-            }
-            append_hex_group(out, groups[i]);
-            colon_needed = true;
-            ++i;
-        }
-        return out;
-    }
+    [[nodiscard]] auto to_string() const -> std::string;
 
     friend constexpr auto operator==(const ipv6_address& a, const ipv6_address& b) noexcept -> bool = default;
     friend constexpr auto operator<=>(const ipv6_address& a, const ipv6_address& b) noexcept
         -> std::strong_ordering = default;
 
 private:
-    [[nodiscard]] constexpr auto is_ipv4_mapped() const noexcept -> bool {
-        for (std::size_t i = 0; i < 10; ++i) {
-            if (m_bytes[i] != 0) {
-                return false;
-            }
-        }
-        return m_bytes[10] == 0xFF && m_bytes[11] == 0xFF;
-    }
-
-    /// Appends a 16-bit group in lowercase hexadecimal without leading zeros.
-    static auto append_hex_group(std::string& out, unsigned int group) -> void {
-        constexpr std::string_view digits = "0123456789abcdef";
-        bool started = false;
-        for (unsigned int shift = 12;; shift -= 4) {
-            const unsigned int digit = (group >> shift) & 0xFU;
-            if (digit != 0 || started || shift == 0) {
-                out.push_back(digits[digit]);
-                started = true;
-            }
-            if (shift == 0) {
-                break;
-            }
-        }
-    }
-
     std::array<std::uint8_t, 16> m_bytes{};
 };
+
+namespace detail {
+
+/// Writes the text of ipv4_address::to_string at `out`, which has 15 writable bytes, and returns the end of it.
+constexpr auto write_ipv4(const ipv4_address& address, char* out) noexcept -> char* {
+    const std::array<std::uint8_t, 4> bytes = address.bytes();
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        if (i > 0) {
+            *out++ = '.';
+        }
+        const unsigned int value = bytes[i];
+        if (value >= 100) {
+            *out++ = static_cast<char>('0' + (value / 100));
+        }
+        if (value >= 10) {
+            *out++ = static_cast<char>('0' + ((value / 10) % 10));
+        }
+        *out++ = static_cast<char>('0' + (value % 10));
+    }
+    return out;
+}
+
+/// Writes a 16-bit group in lowercase hexadecimal without leading zeros.
+constexpr auto write_hex_group(unsigned int group, char* out) noexcept -> char* {
+    constexpr std::string_view digits = "0123456789abcdef";
+    bool started = false;
+    for (unsigned int shift = 12;; shift -= 4) {
+        const unsigned int digit = (group >> shift) & 0xFU;
+        if (digit != 0 || started || shift == 0) {
+            *out++ = digits[digit];
+            started = true;
+        }
+        if (shift == 0) {
+            return out;
+        }
+    }
+}
+
+/// Writes the text of ipv6_address::to_string at `out`, which has 39 writable bytes, and returns the end of it.
+constexpr auto write_ipv6(const ipv6_address& address, char* out) noexcept -> char* {
+    const std::array<std::uint8_t, 16> bytes = address.bytes();
+    bool ipv4_mapped = bytes[10] == 0xFF && bytes[11] == 0xFF;
+    for (std::size_t i = 0; i < 10; ++i) {
+        ipv4_mapped = ipv4_mapped && bytes[i] == 0;
+    }
+    if (ipv4_mapped) {
+        for (const char c : std::string_view{"::ffff:"}) {
+            *out++ = c;
+        }
+        return write_ipv4(ipv4_address{std::array<std::uint8_t, 4>{bytes[12], bytes[13], bytes[14], bytes[15]}}, out);
+    }
+    std::array<unsigned int, 8> groups{};
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+        groups[i] = (static_cast<unsigned int>(bytes[2 * i]) << 8U) | bytes[(2 * i) + 1];
+    }
+    // The longest run of zero groups, the first of equal ones; a single zero group is not compressed.
+    std::size_t best_start = groups.size();
+    std::size_t best_length = 1;
+    for (std::size_t i = 0; i < groups.size();) {
+        if (groups[i] != 0) {
+            ++i;
+            continue;
+        }
+        std::size_t end = i;
+        while (end < groups.size() && groups[end] == 0) {
+            ++end;
+        }
+        if (end - i > best_length) {
+            best_start = i;
+            best_length = end - i;
+        }
+        i = end;
+    }
+    bool colon_needed = false;
+    for (std::size_t i = 0; i < groups.size();) {
+        if (i == best_start) {
+            *out++ = ':';
+            *out++ = ':';
+            colon_needed = false;
+            i += best_length;
+            continue;
+        }
+        if (colon_needed) {
+            *out++ = ':';
+        }
+        out = write_hex_group(groups[i], out);
+        colon_needed = true;
+        ++i;
+    }
+    return out;
+}
+
+} // namespace detail
+
+inline auto ipv4_address::to_string() const -> std::string {
+    std::array<char, 15> buffer{};
+    const char* const end = detail::write_ipv4(*this, buffer.data());
+    return std::string{buffer.data(), static_cast<std::size_t>(end - buffer.data())};
+}
+
+inline auto ipv6_address::to_string() const -> std::string {
+    std::array<char, 39> buffer{};
+    const char* const end = detail::write_ipv6(*this, buffer.data());
+    return std::string{buffer.data(), static_cast<std::size_t>(end - buffer.data())};
+}
 
 } // namespace uripp

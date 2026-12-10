@@ -23,6 +23,7 @@
 
 namespace uripp {
 
+class uri;
 class uri_view;
 
 /// The read-only access that URI views and URI values share: every accessor of uri_view is defined here.
@@ -317,6 +318,7 @@ public:
     }
 
 private:
+    friend class uri;
     friend class uri_view;
     friend struct detail::access;
 

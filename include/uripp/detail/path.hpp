@@ -6,26 +6,77 @@
 
 namespace uripp::detail {
 
+/// What legality_prefix needs to know of a path.
+struct path_head {
+    bool empty{true};
+    bool starts_with_slash{};
+    bool starts_with_double_slash{};
+    /// The bytes before the first '/', all of them when there is none, contain ':'.
+    bool colon_in_first_segment{};
+};
+
+/// Finds the head of a path from its bytes, given one at a time from the left, without the path in one piece.
+class path_head_scanner {
+public:
+    constexpr auto add(char c) noexcept -> void {
+        if (m_seen == 0) {
+            m_head.empty = false;
+            m_head.starts_with_slash = c == '/';
+        } else if (m_seen == 1) {
+            m_head.starts_with_double_slash = m_head.starts_with_slash && c == '/';
+        }
+        if (m_seen < 2) {
+            ++m_seen;
+        }
+        if (!m_first_segment_ended) {
+            if (c == '/') {
+                m_first_segment_ended = true;
+            } else if (c == ':') {
+                m_head.colon_in_first_segment = true;
+            }
+        }
+    }
+
+    /// Whether more bytes cannot change the head: two bytes and the first '/' have been seen.
+    [[nodiscard]] constexpr auto done() const noexcept -> bool { return m_seen == 2 && m_first_segment_ended; }
+
+    [[nodiscard]] constexpr auto head() const noexcept -> path_head { return m_head; }
+
+private:
+    path_head m_head{};
+    std::size_t m_seen{};
+    bool m_first_segment_ended{};
+};
+
+constexpr auto path_head_of(std::string_view path) noexcept -> path_head {
+    path_head_scanner scanner;
+    for (std::size_t i = 0; i < path.size() && !scanner.done(); ++i) {
+        scanner.add(path[i]);
+    }
+    return scanner.head();
+}
+
 /// The text to put before a path so that the assembled URI reference parses back into the same components:
 /// "/" when there is an authority and the path is neither empty nor starts with '/'; "/." when there is no authority
 /// and the path starts with "//"; "./" when there is neither a scheme nor an authority, the path does not start with
 /// '/', and its first segment contains ':'; otherwise the empty string. The three cases exclude one another.
-constexpr auto legality_prefix(bool has_scheme, bool has_authority, std::string_view path) noexcept
+constexpr auto legality_prefix(bool has_scheme, bool has_authority, const path_head& head) noexcept
     -> std::string_view {
     if (has_authority) {
-        return !path.empty() && path[0] != '/' ? "/" : "";
+        return !head.empty && !head.starts_with_slash ? "/" : "";
     }
-    if (path.starts_with("//")) {
+    if (head.starts_with_double_slash) {
         return "/.";
     }
-    if (!has_scheme && !path.starts_with('/')) {
-        // Up to the first '/', or the whole path when there is none.
-        const std::string_view first_segment = path.substr(0, path.find('/'));
-        if (first_segment.find(':') != std::string_view::npos) {
-            return "./";
-        }
+    if (!has_scheme && !head.starts_with_slash && head.colon_in_first_segment) {
+        return "./";
     }
     return "";
+}
+
+constexpr auto legality_prefix(bool has_scheme, bool has_authority, std::string_view path) noexcept
+    -> std::string_view {
+    return legality_prefix(has_scheme, has_authority, path_head_of(path));
 }
 
 /// Merges the path of a relative reference with the path of its base (RFC 3986 section 5.2.3): "/" and `ref_path`

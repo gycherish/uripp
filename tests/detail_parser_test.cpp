@@ -537,6 +537,79 @@ TEST(detail_parser, validate_authority) {
     EXPECT_EQ(check("h:x y@z"), error::invalid_character);
 }
 
+TEST(detail_parser, split_authority_gives_the_ranges_of_the_parts) {
+    using uripp::detail::authority_split;
+    using uripp::detail::split_authority;
+    using uripp::detail::text_range;
+    const auto range = [](std::size_t begin, std::size_t end) -> text_range {
+        return text_range{.begin = begin, .end = end};
+    };
+    const auto split = [](std::string_view value) -> authority_split {
+        const auto parts = split_authority(value);
+        EXPECT_TRUE(parts.has_value()) << value;
+        return parts.value_or(authority_split{});
+    };
+
+    const authority_split full = split("u:p@h:80");
+    EXPECT_EQ(full.user, range(0, 1));
+    EXPECT_EQ(full.password, range(2, 3));
+    EXPECT_EQ(full.host, range(4, 5));
+    EXPECT_EQ(full.port, range(6, 8));
+
+    const authority_split bare = split("h");
+    EXPECT_FALSE(bare.user.has_value());
+    EXPECT_FALSE(bare.password.has_value());
+    EXPECT_EQ(bare.host, range(0, 1));
+    EXPECT_FALSE(bare.port.has_value());
+
+    const authority_split empty_parts = split(":@:");
+    EXPECT_EQ(empty_parts.user, range(0, 0));
+    EXPECT_EQ(empty_parts.password, range(1, 1));
+    EXPECT_EQ(empty_parts.host, range(2, 2));
+    EXPECT_EQ(empty_parts.port, range(3, 3));
+
+    const authority_split ipv6 = split("u@[::1]:");
+    EXPECT_EQ(ipv6.user, range(0, 1));
+    EXPECT_FALSE(ipv6.password.has_value());
+    EXPECT_EQ(ipv6.host, range(2, 7));
+    EXPECT_EQ(ipv6.port, range(8, 8));
+
+    EXPECT_EQ(split("").host, range(0, 0));
+}
+
+TEST(detail_parser, split_authority_agrees_with_parsing) {
+    using uripp::detail::split_authority;
+    for (const std::string_view authority :
+        {"", "h", "u@h", "u:p@h", ":@", "h:", "h:8", "[::1]", "u:p:q@[v1.x]:1", "1.2.3.4:80", "%41@%42"}) {
+        const std::string text = "s://" + std::string{authority} + "/p";
+        const auto table = parse_offsets(text);
+        const auto parts = split_authority(authority);
+        ASSERT_TRUE(table.has_value() && parts.has_value()) << authority;
+        const auto shifted = [](const auto& range) -> std::optional<uripp::detail::text_range> {
+            return uripp::detail::text_range{.begin = range.begin + 4, .end = range.end + 4};
+        };
+        const auto expected = [&](component c) -> std::optional<uripp::detail::text_range> {
+            if (!table->has(c, text.size())) {
+                return std::nullopt;
+            }
+            return table->range(c, text.size());
+        };
+        SCOPED_TRACE(authority);
+        EXPECT_EQ(parts->user.and_then(shifted), expected(component::user));
+        EXPECT_EQ(parts->password.and_then(shifted), expected(component::password));
+        EXPECT_EQ(shifted(parts->host), expected(component::host));
+        EXPECT_EQ(parts->port.and_then(shifted), expected(component::port));
+    }
+}
+
+TEST(detail_parser, split_authority_fails_as_validation_does) {
+    using uripp::detail::split_authority;
+    for (const std::string_view value : {"h/x", "h?x", "u/v@h", "h:x", "[::1", "u@h@x", "[::1]x"}) {
+        EXPECT_EQ(error_of(split_authority(value)), error_of(validate_component(component::authority, value))) << value;
+        EXPECT_FALSE(split_authority(value).has_value()) << value;
+    }
+}
+
 TEST(detail_parser, validate_userinfo_user_and_password) {
     EXPECT_TRUE(validate_component(component::userinfo, "u:p%41").has_value());
     EXPECT_EQ(error_of(validate_component(component::userinfo, "u@")), error::invalid_character);

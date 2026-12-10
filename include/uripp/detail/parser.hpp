@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string_view>
 
 namespace uripp::detail {
@@ -162,6 +163,35 @@ constexpr auto check_authority(std::string_view text, std::size_t begin, const a
     return parts;
 }
 
+/// Where the parts of an authority are, in the text that split_authority checked.
+struct authority_split {
+    std::optional<text_range> user{};
+    std::optional<text_range> password{};
+    text_range host{};
+    std::optional<text_range> port{};
+};
+
+/// Checks `value` as a whole authority component, so a '/', '?' or '#' is an error of the component it falls in, and
+/// gives where its user, password, host and port are; each optional is empty exactly when its component is missing.
+constexpr auto split_authority(std::string_view value) noexcept -> result<authority_split> {
+    const authority_marks marks = scan_authority(value, 0, false);
+    const result<authority_parts> parts = check_authority(value, 0, marks);
+    if (!parts) {
+        return std::unexpected{parts.error()};
+    }
+    authority_split split{.host = text_range{.begin = parts->host_begin, .end = parts->host_end}};
+    if (marks.at != no_position) {
+        split.user = text_range{.begin = 0, .end = parts->user_end};
+        if (marks.userinfo_colon != no_position) {
+            split.password = text_range{.begin = marks.userinfo_colon + 1, .end = marks.at};
+        }
+    }
+    if (parts->host_end < parts->end) {
+        split.port = text_range{.begin = parts->host_end + 1, .end = parts->end};
+    }
+    return split;
+}
+
 /// The longest input that parse_offsets accepts with the limit `max_input_length`: a limit above max_length counts as
 /// max_length.
 constexpr auto input_limit(std::size_t max_input_length) noexcept -> std::size_t {
@@ -299,10 +329,9 @@ constexpr auto validate_component(component c, std::string_view value) noexcept 
         return {};
     }
     case component::authority: {
-        // The authority ends at the end of the value, so a '/', '?' or '#' is an error of its component.
-        const result<authority_parts> parts = check_authority(value, 0, scan_authority(value, 0, false));
-        if (!parts) {
-            return std::unexpected{parts.error()};
+        const result<authority_split> split = split_authority(value);
+        if (!split) {
+            return std::unexpected{split.error()};
         }
         return {};
     }

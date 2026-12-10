@@ -8,6 +8,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -137,6 +138,55 @@ TEST(detail_percent, decoded_equals_compares_the_decoded_form) {
     EXPECT_TRUE(decoded_equals("%2B", "+", true, false));
     EXPECT_TRUE(decoded_equals("%00", "\0"sv, false, false));
     EXPECT_FALSE(decoded_equals("\xC0", "\xE0", false, true));
+}
+
+TEST(detail_percent, decoded_texts_equal_compares_two_decoded_forms) {
+    using uripp::detail::decoded_texts_equal;
+    EXPECT_TRUE(decoded_texts_equal("", "", false, false));
+    EXPECT_TRUE(decoded_texts_equal("a%62", "%61b", false, false));
+    EXPECT_FALSE(decoded_texts_equal("a%62", "a", false, false));
+    EXPECT_FALSE(decoded_texts_equal("a", "a%62", false, false));
+    EXPECT_FALSE(decoded_texts_equal("a%42", "ab", false, false));
+    EXPECT_TRUE(decoded_texts_equal("a%42", "Ab", false, true));
+    EXPECT_FALSE(decoded_texts_equal("a+b", "a%20b", false, false));
+    EXPECT_TRUE(decoded_texts_equal("a+b", "a%20b", true, false));
+    EXPECT_TRUE(decoded_texts_equal("%2B", "+", false, false));
+    EXPECT_FALSE(decoded_texts_equal("%2B", "+", true, false));
+}
+
+TEST(detail_percent, decoded_texts_equal_agrees_with_decoded_equals) {
+    using uripp::detail::decode_valid;
+    using uripp::detail::decoded_equals;
+    using uripp::detail::decoded_texts_equal;
+    const std::vector<std::string_view> texts{"", "a", "A", "a%41", "%61", "a+b", "a%20b", "a b", "%2B", "+", "%2b%41"};
+    for (const bool plus : {false, true}) {
+        for (const bool ignore_case : {false, true}) {
+            for (const std::string_view a : texts) {
+                for (const std::string_view b : texts) {
+                    EXPECT_EQ(decoded_texts_equal(a, b, plus, ignore_case),
+                        decoded_equals(a, decode_valid(b, plus), plus, ignore_case))
+                        << a << " " << b << " " << plus << ignore_case;
+                }
+            }
+        }
+    }
+}
+
+TEST(detail_percent, encode_into_writes_what_encode_returns) {
+    using uripp::detail::encode_into;
+    using uripp::detail::encoded_length;
+    const std::string bytes = all_bytes();
+    for (const charset& allowed : {uripp::unreserved_chars, uripp::query_chars, charset{}}) {
+        for (const bool plus : {false, true}) {
+            std::string out(encoded_length(bytes, allowed, plus), '?');
+            const char* const end = encode_into(out.data(), bytes, allowed, plus);
+            EXPECT_EQ(end, out.data() + out.size());
+            EXPECT_EQ(out, uripp::encode(bytes, allowed, {.space_as_plus = plus}));
+        }
+    }
+    std::string out = "xy";
+    EXPECT_EQ(encode_into(out.data(), "", uripp::unreserved_chars, false), out.data());
+    EXPECT_EQ(out, "xy");
 }
 
 TEST(detail_percent, append_percent_normalized_decodes_unreserved_and_uppercases_hex) {

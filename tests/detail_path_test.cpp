@@ -67,6 +67,58 @@ TEST(detail_path, legality_prefix_keeps_the_boundaries_of_assembled_text) {
     }
 }
 
+TEST(detail_path, path_head_of_finds_the_four_facts) {
+    using uripp::detail::path_head;
+    using uripp::detail::path_head_of;
+    const auto facts = [](const path_head& head) -> std::string {
+        return std::string{head.empty ? "e" : "-"} + (head.starts_with_slash ? "s" : "-") +
+            (head.starts_with_double_slash ? "d" : "-") + (head.colon_in_first_segment ? "c" : "-");
+    };
+    EXPECT_EQ(facts(path_head_of("")), "e---");
+    EXPECT_EQ(facts(path_head_of("a")), "----");
+    EXPECT_EQ(facts(path_head_of("/")), "-s--");
+    EXPECT_EQ(facts(path_head_of("//")), "-sd-");
+    EXPECT_EQ(facts(path_head_of("/a:b")), "-s--");
+    EXPECT_EQ(facts(path_head_of("a:b")), "---c");
+    EXPECT_EQ(facts(path_head_of("ab:")), "---c");
+    EXPECT_EQ(facts(path_head_of("a/b:c")), "----");
+    EXPECT_EQ(facts(path_head_of(":")), "---c");
+}
+
+TEST(detail_path, path_head_scanner_gives_the_head_of_bytes_given_one_at_a_time) {
+    using uripp::detail::path_head_of;
+    using uripp::detail::path_head_scanner;
+    const std::string alphabet = "/:a";
+    // Every path of up to 5 bytes from the alphabet.
+    std::vector<std::string> paths{""};
+    for (std::size_t i = 0; i < paths.size() && paths[i].size() < 5; ++i) {
+        for (const char c : alphabet) {
+            paths.push_back(paths[i] + c);
+        }
+    }
+    for (const std::string& path : paths) {
+        path_head_scanner scanner;
+        for (const char c : path) {
+            if (scanner.done()) {
+                break;
+            }
+            scanner.add(c);
+        }
+        const auto a = scanner.head();
+        const auto b = path_head_of(path);
+        EXPECT_TRUE(a.empty == b.empty && a.starts_with_slash == b.starts_with_slash &&
+            a.starts_with_double_slash == b.starts_with_double_slash &&
+            a.colon_in_first_segment == b.colon_in_first_segment)
+            << path;
+        // The facts by their definitions.
+        const std::string_view first_segment = std::string_view{path}.substr(0, path.find('/'));
+        EXPECT_EQ(b.empty, path.empty()) << path;
+        EXPECT_EQ(b.starts_with_slash, path.starts_with('/')) << path;
+        EXPECT_EQ(b.starts_with_double_slash, path.starts_with("//")) << path;
+        EXPECT_EQ(b.colon_in_first_segment, first_segment.contains(':')) << path;
+    }
+}
+
 TEST(detail_path, merge_paths) {
     using uripp::detail::merge_paths;
     EXPECT_EQ(merge_paths(true, "", "g"), "/g");

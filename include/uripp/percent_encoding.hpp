@@ -18,24 +18,7 @@ namespace uripp {
 /// does not check max_length, which bounds a URI value, not an encoded component.
 inline auto encode(std::string_view bytes, const charset& allowed, encode_options options = {}) -> std::string {
     std::string out(detail::encoded_length(bytes, allowed, options.space_as_plus), '\0');
-    std::size_t written = 0;
-    for (const char c : bytes) {
-        switch (detail::encoding_of(c, allowed, options.space_as_plus)) {
-        case detail::byte_encoding::plus:
-            out[written++] = '+';
-            break;
-        case detail::byte_encoding::literal:
-            out[written++] = c;
-            break;
-        case detail::byte_encoding::percent: {
-            const unsigned int b = static_cast<unsigned char>(c);
-            out[written++] = '%';
-            out[written++] = detail::hex_upper(b >> 4U);
-            out[written++] = detail::hex_upper(b & 0xFU);
-            break;
-        }
-        }
-    }
+    detail::encode_into(out.data(), bytes, allowed, options.space_as_plus);
     return out;
 }
 
