@@ -1,0 +1,54 @@
+// Query parameters: read the query as a list of parameters under rules the caller chooses: the separators, what
+// '+' means, and whether keys ignore case.
+
+#include "uripp.hpp"
+
+#include <format>
+#include <iostream>
+#include <string_view>
+#include <system_error>
+
+auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std::format or std::cout ends the program
+    const auto uri = uripp::parse("https://example.com/search?q=uri+parsing&tag=c%2B%2B&tag=rfc3986&Lang=en&flag");
+    if (!uri) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(uri.error()).message());
+        return 1;
+    }
+
+    // By default '&' separates parameters and '+' is a plain '+'.
+    for (const uripp::param_view param : uri->params()) {
+        std::cout << std::format("  key {:<6} value {:<14} decoded {}\n", param.key(),
+            param.has_value() ? param.value() : "(none)", param.decoded_value());
+    }
+
+    // HTML form rules decode '+' as a space; keys may ignore case.
+    const uripp::query_rules form{.plus_as_space = true, .case_insensitive_keys = true};
+    const uripp::params_view params = uri->params(form);
+    if (const auto q = params.find("q"); q != params.end()) {
+        std::cout << std::format("q = \"{}\"\n", q->decoded_value());
+    }
+    if (const auto lang = params.find("lang"); lang != params.end()) {
+        std::cout << std::format("lang = \"{}\"\n", lang->decoded_value());
+    }
+    for (const uripp::param_view tag : params.find_all("tag")) {
+        std::cout << std::format("tag = \"{}\"\n", tag.decoded_value());
+    }
+    if (const auto flag = params.find("flag"); flag != params.end()) {
+        std::cout << std::format("flag present, with a value: {}\n", flag->has_value());
+    }
+
+    // ';' is a separator only when the rules say so.
+    const auto matrix = uripp::parse("qemu:///system?socket=/run/x;mode=ro");
+    if (!matrix) {
+        return 1;
+    }
+    std::cout << std::format("with '&' only: {} parameter, with ';' too: {} parameters\n", matrix->params().size(),
+        matrix->params({.semicolon_separator = true}).size());
+
+    // Taking all parameters at once has a limit, 10 000 by default.
+    const auto all = uri->params({.max_params = 3}).to_vector();
+    if (!all) {
+        std::cout << std::format("to_vector with a limit of 3: {}\n", make_error_code(all.error()).message());
+    }
+    return 0;
+}

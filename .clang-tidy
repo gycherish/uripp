@@ -2,13 +2,15 @@ Checks: >
   bugprone-*,
   performance-*,
   modernize-*,
+  clang-analyzer-*,
   concurrency-*,
   readability-identifier-naming,
   readability-implicit-bool-conversion,
   readability-redundant-inline-specifier,
   -bugprone-easily-swappable-parameters
+WarningsAsErrors: '*'
 FormatStyle: file
-HeaderFilterRegex: '(^|/)(include/uripp|src|tests)/'
+HeaderFilterRegex: '(^|[/\\])(include|tests|examples)[/\\]'
 CheckOptions:
   readability-identifier-naming.ClassCase: lower_case
   readability-identifier-naming.StructCase: lower_case

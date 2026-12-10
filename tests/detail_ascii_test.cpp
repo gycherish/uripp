@@ -1,0 +1,51 @@
+#include "test_support.hpp"
+#include "uripp/detail/ascii.hpp"
+
+#include <gtest/gtest.h>
+
+namespace {
+
+using uripp_test::all_bytes;
+
+TEST(detail_ascii, case_conversion_changes_only_ascii_letters) {
+    for (const char c : all_bytes()) {
+        const bool upper = c >= 'A' && c <= 'Z';
+        const bool lower = c >= 'a' && c <= 'z';
+        EXPECT_EQ(uripp::detail::ascii_to_lower(c), upper ? static_cast<char>(c + 32) : c);
+        EXPECT_EQ(uripp::detail::ascii_to_upper(c), lower ? static_cast<char>(c - 32) : c);
+    }
+}
+
+TEST(detail_ascii, ascii_iequals_ignores_only_ascii_letter_case) {
+    using uripp::detail::ascii_iequals;
+    EXPECT_TRUE(ascii_iequals("", ""));
+    EXPECT_TRUE(ascii_iequals("HTTP", "http"));
+    EXPECT_TRUE(ascii_iequals("Http+Ws", "hTTP+wS"));
+    EXPECT_FALSE(ascii_iequals("http", "https"));
+    EXPECT_FALSE(ascii_iequals("a", ""));
+    EXPECT_FALSE(ascii_iequals("@", "`"));
+    EXPECT_FALSE(ascii_iequals("[", "{"));
+    EXPECT_FALSE(ascii_iequals("\xC0", "\xE0"));
+}
+
+TEST(detail_ascii, hex_value_of_every_byte) {
+    for (const char c : all_bytes()) {
+        int expected = -1;
+        if (c >= '0' && c <= '9') {
+            expected = c - '0';
+        } else if (c >= 'A' && c <= 'F') {
+            expected = c - 'A' + 10;
+        } else if (c >= 'a' && c <= 'f') {
+            expected = c - 'a' + 10;
+        }
+        EXPECT_EQ(uripp::detail::hex_value(c), expected) << static_cast<int>(static_cast<unsigned char>(c));
+    }
+}
+
+TEST(detail_ascii, hex_upper_of_every_value) {
+    for (unsigned int v = 0; v < 16; ++v) {
+        EXPECT_EQ(uripp::detail::hex_upper(v), "0123456789ABCDEF"[v]);
+    }
+}
+
+} // namespace
