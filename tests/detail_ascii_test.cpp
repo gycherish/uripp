@@ -42,10 +42,16 @@ TEST(detail_ascii, hex_value_of_every_byte) {
     }
 }
 
-TEST(detail_ascii, hex_upper_of_every_value) {
+TEST(detail_ascii, hex_digits_of_every_value) {
     for (unsigned int v = 0; v < 16; ++v) {
         EXPECT_EQ(uripp::detail::hex_upper(v), "0123456789ABCDEF"[v]);
+        EXPECT_EQ(uripp::detail::hex_lower(v), "0123456789abcdef"[v]);
     }
+}
+
+TEST(detail_ascii, hex_digits_take_only_the_low_four_bits) {
+    EXPECT_EQ(uripp::detail::hex_upper(0x1AU), 'A');
+    EXPECT_EQ(uripp::detail::hex_lower(0xFFFFFFF0U), '0');
 }
 
 } // namespace

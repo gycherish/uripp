@@ -43,7 +43,6 @@ using uripp_test::failure;
 using uripp_test::spare;
 using uripp_test::tight;
 
-// On a non-const value, segments() and params() give the proxies; on a const one, the views (design D10).
 static_assert(std::is_same_v<decltype(std::declval<uri&>().segments()), uripp::segments_ref>);
 static_assert(std::is_same_v<decltype(std::declval<const uri&>().segments()), uripp::segments_view>);
 static_assert(std::is_same_v<decltype(std::declval<uri&>().params()), uripp::params_ref>);
@@ -52,7 +51,6 @@ static_assert(std::is_same_v<decltype(std::declval<const uri&>().params()), urip
 static_assert(std::is_nothrow_default_constructible_v<uri>);
 static_assert(std::is_nothrow_move_constructible_v<uri>);
 static_assert(std::is_nothrow_move_assignable_v<uri>);
-// A value comes from text only through uri::parse, and from a view only explicitly.
 static_assert(!std::is_constructible_v<uri, std::string_view>);
 static_assert(!std::is_convertible_v<uri_view, uri>);
 static_assert(!std::is_convertible_v<uri, uri_view>);
@@ -61,8 +59,6 @@ static_assert(noexcept(uripp::detail::access::construct<uri>(
     std::declval<std::string>(), std::declval<const uripp::detail::offset_table&>())));
 static_assert(!noexcept(uripp::detail::access::construct<uri>(
     std::declval<const std::string&>(), std::declval<const uripp::detail::offset_table&>())));
-
-// Construction, copy and move (design section 4.2)
 
 TEST(uri, default_is_the_empty_relative_reference) {
     const uri u;
@@ -82,7 +78,7 @@ TEST(uri, parse_copies_the_text_and_keeps_the_components) {
     EXPECT_NE(u->text().data(), text.data());
     EXPECT_EQ(u->password(), "p");
     EXPECT_EQ(u->host_kind(), host_kind::name);
-    EXPECT_EQ(u->port_number(), (uripp::result<std::optional<std::uint16_t>>{80}));
+    EXPECT_EQ(u->port_number(), uripp_test::port_value(80));
     EXPECT_TRUE(consistent(*u));
     // A temporary string is fine: the value copies it.
     EXPECT_EQ(uri::parse(std::string{"a/b"})->path(), "a/b");
@@ -148,8 +144,6 @@ TEST(uri, copy_assignment_reuses_the_capacity) {
     EXPECT_TRUE(consistent(target));
 }
 
-// Reading, views, equality and hash (design section 4.3)
-
 TEST(uri, view_shares_the_text_and_the_components) {
     const uri u = tight("s://u@h/p?q#f");
     const uri_view v = u.view();
@@ -192,9 +186,7 @@ TEST(uri, formats_and_streams_its_text) {
     EXPECT_EQ(u.display_text(), "http://u@h/");
 }
 
-// Setting, clearing and removing components (design section 5)
-
-TEST(uri, builds_the_example_of_the_design) {
+TEST(uri, builds_a_uri_step_by_step) {
     uri u;
     const auto step = [&u](const result<void>& r, std::string_view expected) -> void {
         EXPECT_TRUE(r.has_value());
@@ -260,7 +252,7 @@ TEST(uri, authority) {
     EXPECT_EQ(after("a", [](uri& v) -> void { v.remove_authority(); }), "a");
 }
 
-TEST(uri, userinfo_user_and_password) {
+TEST(uri, userinfo) {
     EXPECT_EQ(after("http://h/", [](uri& u) -> result<void> { return u.set_userinfo("u:p:q"); }), "http://u:p:q@h/");
     uri u = tight("http://h/");
     ASSERT_TRUE(u.set_userinfo("u:p:q").has_value());
@@ -277,21 +269,25 @@ TEST(uri, userinfo_user_and_password) {
         "http://a%20b:c%40d@h/");
     EXPECT_EQ(after("p", [](uri& v) -> result<void> { return v.set_userinfo("u"); }), "//u@/p");
     EXPECT_EQ(after("http://u:p@h/", [](uri& v) -> void { v.remove_userinfo(); }), "http://h/");
+}
 
-    EXPECT_EQ(after("http://u:p@h/", [](uri& v) -> result<void> { return v.set_user("x"); }), "http://x:p@h/");
-    EXPECT_EQ(after("http://h/", [](uri& v) -> result<void> { return v.set_user(""); }), "http://@h/");
-    EXPECT_EQ(failure("http://h/", [](uri& v) -> result<void> { return v.set_user("a:b"); }), error::invalid_character);
-    EXPECT_EQ(after("http://h/", [](uri& v) -> result<void> { return v.set_decoded_user("a:b"); }), "http://a%3Ab@h/");
+TEST(uri, user) {
+    EXPECT_EQ(after("http://u:p@h/", [](uri& u) -> result<void> { return u.set_user("x"); }), "http://x:p@h/");
+    EXPECT_EQ(after("http://h/", [](uri& u) -> result<void> { return u.set_user(""); }), "http://@h/");
+    EXPECT_EQ(failure("http://h/", [](uri& u) -> result<void> { return u.set_user("a:b"); }), error::invalid_character);
+    EXPECT_EQ(after("http://h/", [](uri& u) -> result<void> { return u.set_decoded_user("a:b"); }), "http://a%3Ab@h/");
+}
 
-    EXPECT_EQ(after("http://h/", [](uri& v) -> result<void> { return v.set_password("pw"); }), "http://:pw@h/");
-    EXPECT_EQ(after("http://u@h/", [](uri& v) -> result<void> { return v.set_password("a:b"); }), "http://u:a:b@h/");
-    EXPECT_EQ(after("p", [](uri& v) -> result<void> { return v.set_password("pw"); }), "//:pw@/p");
+TEST(uri, password) {
+    EXPECT_EQ(after("http://h/", [](uri& u) -> result<void> { return u.set_password("pw"); }), "http://:pw@h/");
+    EXPECT_EQ(after("http://u@h/", [](uri& u) -> result<void> { return u.set_password("a:b"); }), "http://u:a:b@h/");
+    EXPECT_EQ(after("p", [](uri& u) -> result<void> { return u.set_password("pw"); }), "//:pw@/p");
     EXPECT_EQ(
-        failure("http://h/", [](uri& v) -> result<void> { return v.set_password("a@b"); }), error::invalid_character);
-    EXPECT_EQ(after("http://h/", [](uri& v) -> result<void> { return v.set_decoded_password("a@b:c"); }),
+        failure("http://h/", [](uri& u) -> result<void> { return u.set_password("a@b"); }), error::invalid_character);
+    EXPECT_EQ(after("http://h/", [](uri& u) -> result<void> { return u.set_decoded_password("a@b:c"); }),
         "http://:a%40b:c@h/");
-    EXPECT_EQ(after("http://u:p@h/", [](uri& v) -> void { v.remove_password(); }), "http://u@h/");
-    EXPECT_EQ(after("http://u@h/", [](uri& v) -> void { v.remove_password(); }), "http://u@h/");
+    EXPECT_EQ(after("http://u:p@h/", [](uri& u) -> void { u.remove_password(); }), "http://u@h/");
+    EXPECT_EQ(after("http://u@h/", [](uri& u) -> void { u.remove_password(); }), "http://u@h/");
 }
 
 TEST(uri, host) {
@@ -306,8 +302,13 @@ TEST(uri, host) {
     EXPECT_EQ(failure("http://h/", set("[x]")), error::invalid_ip_literal);
     EXPECT_EQ(failure("http://h/", set("[::1]x")), error::invalid_character);
     EXPECT_EQ(failure("http://h/", set("%2")), error::invalid_percent_encoding);
+    // An original form may encode what a decoded host name refuses.
+    uri u = tight("http://h/");
+    ASSERT_TRUE(u.set_host("a%2Fb").has_value());
+    EXPECT_EQ(error_of(u.decoded_host()), error::delimiter_in_decoded_host);
+}
 
-    // The kind is that of the text (MODIFY-5).
+TEST(uri, host_kind_follows_the_text) {
     uri u = tight("http://h/");
     ASSERT_TRUE(u.set_host("1.2.3.4").has_value());
     EXPECT_EQ(u.host_kind(), host_kind::ipv4);
@@ -315,9 +316,6 @@ TEST(uri, host) {
     EXPECT_EQ(u.host_kind(), host_kind::ipv6);
     ASSERT_TRUE(u.set_host("1.2.3.256").has_value());
     EXPECT_EQ(u.host_kind(), host_kind::name);
-    // An original form may encode what a decoded host name refuses.
-    ASSERT_TRUE(u.set_host("a%2Fb").has_value());
-    EXPECT_EQ(error_of(u.decoded_host()), error::delimiter_in_decoded_host);
 }
 
 TEST(uri, decoded_host_is_read_back) {
@@ -326,14 +324,13 @@ TEST(uri, decoded_host_is_read_back) {
     };
     EXPECT_EQ(after("http://h/", set("\xC3\xA9t\xC3\xA9.example")), "http://%C3%A9t%C3%A9.example/");
     EXPECT_EQ(after("http://h/", set("a\"b")), "http://a%22b/");
-    for (const char c : std::string_view{"/\\?#@:[]% \x01\x7F\0", 13}) {
+    for (const char c : uripp_test::forbidden_in_decoded_host()) {
         EXPECT_EQ(failure("http://h/", set(std::string(1, c))), error::delimiter_in_decoded_host)
             << static_cast<int>(c);
     }
     uri u = tight("http://h/");
     ASSERT_TRUE(u.set_decoded_host("1.2.3.4").has_value());
     EXPECT_EQ(u.host_kind(), host_kind::ipv4);
-    // What the library writes, it reads back.
     for (const std::string_view host : {"\xC3\xA9t\xC3\xA9", "a\"b<c>", "x+y", "", "\xFF"}) {
         ASSERT_TRUE(u.set_decoded_host(host).has_value());
         EXPECT_EQ(u.decoded_host(), result<std::string>{std::string{host}});
@@ -387,11 +384,19 @@ TEST(uri, path_gets_the_prefix_it_needs) {
     uri u = tight("");
     ASSERT_TRUE(u.set_path("a:b").has_value());
     EXPECT_EQ(u.path(), "./a:b");
+}
+
+TEST(uri, set_path_validates) {
+    const auto set = [](std::string_view path) -> auto {
+        return [path](uri& u) -> result<void> { return u.set_path(path); };
+    };
     EXPECT_EQ(failure("x", set("a b")), error::invalid_character);
     EXPECT_EQ(failure("x", set("a?b")), error::invalid_character);
     EXPECT_EQ(failure("x", set("a#b")), error::invalid_character);
     EXPECT_EQ(failure("x", set("%4")), error::invalid_percent_encoding);
+}
 
+TEST(uri, set_decoded_path_encodes) {
     const auto set_decoded = [](std::string_view path) -> auto {
         return [path](uri& u) -> result<void> { return u.set_decoded_path(path); };
     };
@@ -465,8 +470,6 @@ TEST(uri, input_may_refer_to_the_value_itself) {
         after("s://h/abc", [](uri& u) -> result<void> { return u.set_scheme(u.path().substr(1)); }), "abc://h/abc");
 }
 
-// Allocations (PERF-5, design D16)
-
 TEST(uri, a_change_that_fits_the_capacity_does_not_allocate) {
     uri u = spare("https://example.com/a/b/c?x=1#fragment");
     const allocations_since counter;
@@ -500,7 +503,7 @@ TEST(uri, a_change_beyond_the_capacity_allocates_once_and_grows_by_half) {
     ASSERT_TRUE(u.set_query("x=1&y=2&z=3&w=4").has_value());
     EXPECT_EQ(counter.large(), 1U);
     EXPECT_EQ(u.text(), "https://example.com/a/b/c?x=1&y=2&z=3&w=4#fragment");
-    // Room for the next change of the same size: no allocation.
+    // Growing by half left room for a change of the same size.
     const allocations_since next;
     ASSERT_TRUE(u.set_fragment("fragment0123456").has_value());
     EXPECT_EQ(next.all(), 0U);

@@ -33,6 +33,7 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
         {"https://example.com/", "https://example.com:8443/", "ldap://example.com/", "http://example.com:99999/"}) {
         const auto uri = uripp::parse(text);
         if (!uri) {
+            std::cout << std::format("unexpected error: {}\n", make_error_code(uri.error()).message());
             return 1;
         }
         const uripp::result<std::optional<std::uint16_t>> port = uri->effective_port();
@@ -51,11 +52,15 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     for (const std::string_view text : {"ldap://example.com/", "http://example.com/", "ftp://example.com/"}) {
         const auto uri = uripp::parse(text);
         if (!uri) {
+            std::cout << std::format("unexpected error: {}\n", make_error_code(uri.error()).message());
             return 1;
         }
-        if (const auto port = uri->effective_port(table)) {
-            std::cout << std::format("with the own table, {:<20} uses port {}\n", text, show(*port));
+        const uripp::result<std::optional<std::uint16_t>> port = uri->effective_port(table);
+        if (!port) {
+            std::cout << std::format("unexpected error: {}\n", make_error_code(port.error()).message());
+            return 1;
         }
+        std::cout << std::format("with the own table, {:<20} uses port {}\n", text, show(*port));
     }
     return 0;
 }

@@ -18,6 +18,7 @@ using uripp::error;
 using uripp::validate;
 using uripp_test::all_bytes;
 using uripp_test::error_of;
+using uripp_test::percent_encoded;
 using uripp_test::unreserved;
 using namespace std::string_view_literals;
 
@@ -27,7 +28,7 @@ TEST(percent_encoding, encode_never_fails_and_returns_a_string) {
     SUCCEED();
 }
 
-TEST(percent_encoding, encode_examples_of_the_design) {
+TEST(percent_encoding, encode_examples) {
     EXPECT_EQ(encode("a b/%41", uripp::path_chars), "a%20b/%2541");
     EXPECT_EQ(encode("a b+c", uripp::param_chars, {.space_as_plus = true}), "a+b%2Bc");
     EXPECT_EQ(encode("\xC3\xA9", uripp::unreserved_chars), "%C3%A9");
@@ -36,10 +37,7 @@ TEST(percent_encoding, encode_examples_of_the_design) {
 TEST(percent_encoding, encode_writes_every_byte_outside_the_set_as_uppercase_hex) {
     std::string expected;
     for (const char c : all_bytes()) {
-        const auto b = static_cast<unsigned int>(static_cast<unsigned char>(c));
-        expected += '%';
-        expected += "0123456789ABCDEF"[b / 16];
-        expected += "0123456789ABCDEF"[b % 16];
+        expected += percent_encoded(c, true);
     }
     EXPECT_EQ(encode(all_bytes(), charset{}), expected);
     EXPECT_EQ(encode("\0"sv, uripp::unreserved_chars), "%00");
@@ -82,7 +80,7 @@ TEST(percent_encoding, encode_then_decode_gives_the_bytes_back) {
     }
 }
 
-TEST(percent_encoding, decode_examples_of_the_design) {
+TEST(percent_encoding, decode_examples) {
     EXPECT_EQ(decode("a%2Fb+c"), "a/b+c");
     EXPECT_EQ(decode("a%2Fb+c", {.plus_as_space = true}), "a/b c");
     EXPECT_EQ(decode("%2541"), "%41");
@@ -94,10 +92,7 @@ TEST(percent_encoding, decode_accepts_hex_digits_of_either_case) {
     EXPECT_EQ(decode("%00"), "\0"sv);
     std::string every;
     for (const char c : all_bytes()) {
-        const auto b = static_cast<unsigned int>(static_cast<unsigned char>(c));
-        every += '%';
-        every += "0123456789abcdef"[b / 16];
-        every += "0123456789abcdef"[b % 16];
+        every += percent_encoded(c, false);
     }
     EXPECT_EQ(decode(every), all_bytes());
 }
@@ -118,7 +113,7 @@ TEST(percent_encoding, decode_fails_on_an_invalid_percent) {
     EXPECT_EQ(error_of(decode("%%41")), error::invalid_percent_encoding);
 }
 
-TEST(percent_encoding, validate_examples_of_the_design) {
+TEST(percent_encoding, validate_examples) {
     EXPECT_EQ(error_of(validate("a%2Fb?", uripp::path_chars)), error::invalid_character);
     EXPECT_TRUE(validate("a%2Fb", uripp::path_chars));
 }

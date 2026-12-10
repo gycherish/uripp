@@ -24,7 +24,6 @@ inline auto uri_literal_delimiter_in_decoded_host() noexcept -> void {}
 inline auto uri_literal_too_many_params() noexcept -> void {}
 inline auto uri_literal_base_not_uri() noexcept -> void {}
 
-/// Calls the function named after the error of a URI literal.
 constexpr auto uri_literal_failed(error e) noexcept -> void {
     switch (e) {
     case error::input_too_long:

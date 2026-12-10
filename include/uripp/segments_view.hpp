@@ -4,7 +4,6 @@
 #include "uripp/detail/arrow_proxy.hpp"
 #include "uripp/detail/percent.hpp"
 
-#include <cassert>
 #include <cstddef>
 #include <iterator>
 #include <ranges>
@@ -50,18 +49,9 @@ public:
             return {**this};
         }
 
-        constexpr auto operator++() noexcept -> iterator& {
-            const std::size_t n = m_path.size();
-            m_begin = m_end == n ? n + 1 : m_end + 1;
-            m_end = end_of_segment(m_path, m_begin);
-            return *this;
-        }
+        constexpr auto operator++() noexcept -> iterator&;
 
-        constexpr auto operator++(int) noexcept -> iterator {
-            const iterator old = *this;
-            ++*this;
-            return old;
-        }
+        constexpr auto operator++(int) noexcept -> iterator;
 
         friend constexpr auto operator==(const iterator& a, const iterator& b) noexcept -> bool {
             return a.m_begin == b.m_begin;
@@ -75,13 +65,7 @@ public:
             : m_path{path}, m_begin{begin}, m_end{end_of_segment(path, begin)} {}
 
         [[nodiscard]] static constexpr auto end_of_segment(std::string_view path, std::size_t begin) noexcept
-            -> std::size_t {
-            if (begin > path.size()) {
-                return begin;
-            }
-            const std::size_t slash = path.find('/', begin);
-            return slash == std::string_view::npos ? path.size() : slash;
-        }
+            -> std::size_t;
 
         std::string_view m_path{};
         /// The start of the segment; the size of the path plus one at the end.
@@ -106,33 +90,11 @@ public:
     [[nodiscard]] constexpr auto empty() const noexcept -> bool { return first_segment() == m_path.size(); }
 
     /// The number of segments, counted anew on each call.
-    [[nodiscard]] constexpr auto size() const noexcept -> std::size_t {
-        if (empty()) {
-            return 0;
-        }
-        std::size_t count = 1;
-        for (std::size_t i = first_segment(); i < m_path.size(); ++i) {
-            if (m_path[i] == '/') {
-                ++count;
-            }
-        }
-        return count;
-    }
+    [[nodiscard]] constexpr auto size() const noexcept -> std::size_t;
 
     /// Segment `i`, found by a linear scan. Precondition: i < size(), checked by assert; without it, the result is
     /// the empty segment at the end of the path.
-    [[nodiscard]] constexpr auto operator[](std::size_t i) const noexcept -> std::string_view {
-        const iterator last = end();
-        iterator it = begin();
-        for (std::size_t k = 0; k < i && it != last; ++k) {
-            ++it;
-        }
-        assert(it != last);
-        if (it == last) {
-            return std::string_view{m_path.data() + m_path.size(), 0};
-        }
-        return *it;
-    }
+    [[nodiscard]] constexpr auto operator[](std::size_t i) const noexcept -> std::string_view;
 
     /// A lazy forward range of the decoded segments, one new std::string for each segment. A decoded segment may
     /// contain '/', from "%2F".
@@ -153,3 +115,5 @@ private:
 };
 
 } // namespace uripp
+
+#include "uripp/impl/segments_view.ipp"

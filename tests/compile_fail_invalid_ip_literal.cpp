@@ -1,5 +1,4 @@
-// Must not compile (CONST-2): the URI literal has a zone ID in its IPv6 literal, an invalid IP literal. Its twin
-// compile_pass_invalid_ip_literal.cpp differs only in the literal, and must compile.
+// A zone ID in the IPv6 literal.
 
 #include "uripp/parse.hpp"
 

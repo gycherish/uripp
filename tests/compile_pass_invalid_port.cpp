@@ -1,5 +1,3 @@
-// Must compile: the twin of compile_fail_invalid_port.cpp, with a valid URI literal.
-
 #include "uripp/parse.hpp"
 
 using namespace uripp::literals;

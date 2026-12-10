@@ -11,7 +11,6 @@ class charset {
 public:
     constexpr charset() noexcept = default;
 
-    /// The set of the bytes of `chars`.
     constexpr explicit charset(std::string_view chars) noexcept {
         for (const char c : chars) {
             const auto b = static_cast<unsigned char>(c);
@@ -45,18 +44,18 @@ public:
     friend constexpr auto operator==(const charset& a, const charset& b) noexcept -> bool = default;
 
 private:
-    // Byte b is bit b % 64 of m_words[b / 64]. A built-in array: built-in subscript is not a function call, so it
-    // adds no constant-evaluation steps, unlike std::array::operator[].
+    // A built-in array: built-in subscript is not a function call, so it adds no constant-evaluation steps, unlike
+    // std::array::operator[].
     std::uint64_t m_words[4]{}; // NOLINT(modernize-avoid-c-arrays)
 };
 
-/// RFC 5234 ALPHA: the ASCII letters.
+/// RFC 5234 ALPHA.
 inline constexpr charset alpha_chars{"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"};
 /// RFC 5234 DIGIT.
 inline constexpr charset digit_chars{"0123456789"};
 /// RFC 5234 HEXDIG, whose letters RFC 3986 takes in either case.
 inline constexpr charset hexdig_chars{"0123456789ABCDEFabcdef"};
-/// RFC 3986 unreserved: letters, digits and "-._~".
+/// RFC 3986 unreserved.
 inline constexpr charset unreserved_chars = alpha_chars | digit_chars | charset{"-._~"};
 /// RFC 3986 gen-delims.
 inline constexpr charset gen_delim_chars{":/?#[]@"};
@@ -64,15 +63,15 @@ inline constexpr charset gen_delim_chars{":/?#[]@"};
 inline constexpr charset sub_delim_chars{"!$&'()*+,;="};
 /// The bytes of an RFC 3986 scheme after its first byte, which must be in alpha_chars.
 inline constexpr charset scheme_chars = alpha_chars | digit_chars | charset{"+-."};
-/// The bytes of RFC 3986 pchar that appear unencoded: unreserved, sub-delims, ':' and '@'.
+/// The unencoded bytes of RFC 3986 pchar.
 inline constexpr charset pchars = unreserved_chars | sub_delim_chars | charset{":@"};
 inline constexpr charset userinfo_chars = unreserved_chars | sub_delim_chars | charset{":"};
 inline constexpr charset user_chars = unreserved_chars | sub_delim_chars;
 inline constexpr charset password_chars = unreserved_chars | sub_delim_chars | charset{":"};
-/// The bytes of a host name (RFC 3986 reg-name) that appear unencoded.
+/// The unencoded bytes of RFC 3986 reg-name.
 inline constexpr charset host_name_chars = unreserved_chars | sub_delim_chars;
 inline constexpr charset path_chars = pchars | charset{"/"};
-/// The bytes of one path segment: '/' is not among them.
+/// RFC 3986 segment.
 inline constexpr charset segment_chars = pchars;
 /// RFC 3986 segment-nz-nc: the bytes of the first segment of a relative-path reference, where ':' is not allowed.
 inline constexpr charset segment_nc_chars = pchars - charset{":"};

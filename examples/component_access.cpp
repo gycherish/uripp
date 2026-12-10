@@ -13,7 +13,6 @@
 
 namespace {
 
-/// The original form of a component, or "(none)" when it is missing.
 auto show(bool exists, std::string_view original) -> std::string {
     return exists ? std::format("\"{}\"", original) : std::string{"(none)"};
 }
@@ -46,6 +45,7 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     for (const std::string_view text : {"http://example.com/?", "http://example.com/", "file:///etc/hosts"}) {
         const auto other = uripp::parse(text);
         if (!other) {
+            std::cout << std::format("unexpected error: {}\n", make_error_code(other.error()).message());
             return 1;
         }
         std::cout << std::format("{:<22} query {:<7} authority {}\n", text, show(other->has_query(), other->query()),
@@ -56,6 +56,7 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     for (const std::string_view text : {"http://h:0080/", "http://h/", "http://h:65536/"}) {
         const auto other = uripp::parse(text);
         if (!other) {
+            std::cout << std::format("unexpected error: {}\n", make_error_code(other.error()).message());
             return 1;
         }
         const uripp::result<std::optional<std::uint16_t>> number = other->port_number();

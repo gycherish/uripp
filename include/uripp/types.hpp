@@ -1,8 +1,9 @@
 #pragma once
 
 /// @file
-/// The enumerations and the plain aggregates of the URI concepts: data members only, no member functions. Only
-/// standard headers are included, so that any uripp header can include this one.
+/// The enumerations and the plain aggregates of the URI concepts.
+
+// Only standard headers are included, so that any uripp header can include this one.
 
 #include <cstddef>
 #include <cstdint>
@@ -31,9 +32,9 @@ enum class reference_kind : std::uint8_t {
 enum class host_kind : std::uint8_t {
     none, ///< There is no authority, hence no host.
     name, ///< A host name (reg-name), possibly empty.
-    ipv4, ///< An IPv4 address in dotted decimal.
-    ipv6, ///< An IPv6 address in brackets.
-    ipvfuture, ///< An IPvFuture in brackets.
+    ipv4, ///< Strict RFC 3986 IPv4address; "01.2.3.4" and "1.2.3" are names.
+    ipv6,
+    ipvfuture,
 };
 
 struct parse_options {
@@ -47,7 +48,7 @@ struct parse_options {
 struct query_rules {
     /// ';' separates parameters as '&' does.
     bool semicolon_separator{false};
-    /// '+' decodes to a space, as in HTML forms.
+    /// '+' decodes to a space, and params_ref writes a space as '+', as HTML forms do.
     bool plus_as_space{false};
     /// Keys are compared ignoring the case of ASCII letters.
     bool case_insensitive_keys{false};
@@ -61,13 +62,10 @@ struct encode_options {
 };
 
 struct decode_options {
-    /// Decode '+' as a space, as HTML forms do.
     bool plus_as_space{false};
 };
 
-/// What a scheme table says of a scheme.
 struct scheme_info {
-    /// The port that a URI of the scheme uses when it gives none.
     std::optional<std::uint16_t> default_port{};
     /// Whether an empty path means the same as "/" when there is an authority.
     bool empty_path_as_slash{false};

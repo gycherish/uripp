@@ -65,7 +65,12 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     // compile: uripp::parse(std::string{"http://h/"}) is a deleted overload.
     const std::string owned = "http://example.com/owned";
     const auto view = uripp::parse(owned);
-    if (!view || view->text().data() != owned.data()) {
+    if (!view) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(view.error()).message());
+        return 1;
+    }
+    if (view->text().data() != owned.data()) {
+        std::cout << "unexpected copy of the text\n";
         return 1;
     }
     std::cout << std::format("the view of \"{}\" refers to the string, without a copy\n", owned);

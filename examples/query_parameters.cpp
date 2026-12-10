@@ -41,6 +41,7 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     // ';' is a separator only when the rules say so.
     const auto matrix = uripp::parse("qemu:///system?socket=/run/x;mode=ro");
     if (!matrix) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(matrix.error()).message());
         return 1;
     }
     std::cout << std::format("with '&' only: {} parameter, with ';' too: {} parameters\n", matrix->params().size(),
@@ -56,13 +57,25 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     // set keeps the first match where it is and removes the others; erase by key removes every match.
     uripp::uri search{*uri};
     uripp::params_ref edit = search.params(form);
-    if (!edit.set_decoded("tag", "c++ 26") || !edit.append_decoded("page", "2")) {
+    const auto tag = edit.set_decoded("tag", "c++ 26");
+    if (!tag) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(tag.error()).message());
+        return 1;
+    }
+    const auto page = edit.append_decoded("page", "2");
+    if (!page) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(page.error()).message());
         return 1;
     }
     edit.erase("LANG");
     // An original form is validated: '&' would split the value into another parameter.
     const auto invalid = edit.set("q", "a&b");
-    if (invalid || search.text() != "https://example.com/search?q=uri+parsing&tag=c%2B%2B+26&flag&page=2") {
+    if (invalid) {
+        std::cout << "unexpected success\n";
+        return 1;
+    }
+    if (search.text() != "https://example.com/search?q=uri+parsing&tag=c%2B%2B+26&flag&page=2") {
+        std::cout << std::format("unexpected text: {}\n", search);
         return 1;
     }
     std::cout << std::format(
@@ -71,9 +84,14 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     // Erasing the last parameters removes the query with its '?'.
     auto single = uripp::uri::parse("https://example.com/?a=1&a=2#top");
     if (!single) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(single.error()).message());
         return 1;
     }
     const std::size_t erased = single->params().erase("a");
     std::cout << std::format("erased {} parameters: {}\n", erased, *single);
-    return erased == 2 && single->text() == "https://example.com/#top" ? 0 : 1;
+    if (erased != 2 || single->text() != "https://example.com/#top") {
+        std::cout << std::format("unexpected text: {}\n", *single);
+        return 1;
+    }
+    return 0;
 }

@@ -16,7 +16,29 @@ using uripp::charset;
 using uripp::error;
 using uripp_test::all_bytes;
 using uripp_test::error_of;
+using uripp_test::percent_encoded;
 using namespace std::string_view_literals;
+
+TEST(detail_percent, is_percent_encoding_needs_two_hexadecimal_digits_after_the_percent) {
+    using uripp::detail::is_percent_encoding;
+    EXPECT_TRUE(is_percent_encoding("%41", 0));
+    EXPECT_TRUE(is_percent_encoding("a%fF", 1));
+    EXPECT_TRUE(is_percent_encoding("%%41", 1));
+    EXPECT_FALSE(is_percent_encoding("%4", 0));
+    EXPECT_FALSE(is_percent_encoding("%", 0));
+    EXPECT_FALSE(is_percent_encoding("%g1", 0));
+    EXPECT_FALSE(is_percent_encoding("%1g", 0));
+    EXPECT_FALSE(is_percent_encoding("%%41", 0));
+    // Only the bytes of the view count, not those after it.
+    EXPECT_FALSE(is_percent_encoding("a%41"sv.substr(0, 3), 1));
+}
+
+TEST(detail_percent, percent_value_of_every_byte_in_either_case) {
+    for (const char c : all_bytes()) {
+        EXPECT_EQ(uripp::detail::percent_value(percent_encoded(c, true), 0), c);
+        EXPECT_EQ(uripp::detail::percent_value("x" + percent_encoded(c, false), 1), c);
+    }
+}
 
 TEST(detail_percent, encoding_of_follows_the_rules_in_order) {
     using uripp::detail::byte_encoding;
@@ -105,11 +127,10 @@ TEST(detail_percent, decode_at_returns_an_invalid_percent_as_itself_without_read
 }
 
 TEST(detail_percent, decoded_host_forbids_controls_space_del_and_delimiters) {
-    const std::string_view delimiters = "/\\?#@:[]%";
+    const std::string forbidden = uripp_test::forbidden_in_decoded_host();
     for (const char c : all_bytes()) {
-        const auto b = static_cast<unsigned char>(c);
-        const bool expected = b <= 0x20 || b == 0x7F || delimiters.find(c) != std::string_view::npos;
-        EXPECT_EQ(uripp::detail::is_forbidden_in_decoded_host(c), expected) << static_cast<int>(b);
+        EXPECT_EQ(uripp::detail::is_forbidden_in_decoded_host(c), forbidden.contains(c))
+            << static_cast<int>(static_cast<unsigned char>(c));
     }
 }
 
@@ -211,15 +232,9 @@ TEST(detail_percent, append_percent_normalized_decodes_unreserved_and_uppercases
 TEST(detail_percent, append_percent_normalized_decodes_every_unreserved_byte_and_nothing_else) {
     using uripp::detail::append_percent_normalized;
     for (const char c : all_bytes()) {
-        const auto b = static_cast<unsigned int>(static_cast<unsigned char>(c));
-        const std::string encoded{'%', "0123456789abcdef"[b / 16], "0123456789abcdef"[b % 16]};
         std::string out;
-        append_percent_normalized(out, encoded, true, true);
-        if (uripp::unreserved_chars.contains(c)) {
-            EXPECT_EQ(out, std::string(1, c));
-        } else {
-            EXPECT_EQ(out, (std::string{'%', "0123456789ABCDEF"[b / 16], "0123456789ABCDEF"[b % 16]}));
-        }
+        append_percent_normalized(out, percent_encoded(c, false), true, true);
+        EXPECT_EQ(out, uripp::unreserved_chars.contains(c) ? std::string(1, c) : percent_encoded(c, true));
     }
 }
 

@@ -21,14 +21,12 @@ using uripp::segments_view;
 /// The view of the segments of a path the library has validated.
 auto path_view(std::string_view path) -> segments_view { return uripp::detail::access::construct<segments_view>(path); }
 
-// Path segments (design section 8)
-
 auto segments_of(std::string_view path) -> std::vector<std::string_view> {
     const segments_view view = path_view(path);
     return {view.begin(), view.end()};
 }
 
-TEST(segments_view, segments_view_models_a_borrowed_forward_view) {
+TEST(segments_view, models_a_borrowed_forward_view) {
     static_assert(std::ranges::forward_range<segments_view>);
     static_assert(std::ranges::borrowed_range<segments_view>);
     static_assert(std::ranges::view<segments_view>);
@@ -36,7 +34,7 @@ TEST(segments_view, segments_view_models_a_borrowed_forward_view) {
     static_assert(std::same_as<std::ranges::range_reference_t<segments_view>, std::string_view>);
 }
 
-TEST(segments_view, segments_table) {
+TEST(segments_view, splits_the_path_at_slashes) {
     using segments = std::vector<std::string_view>;
     EXPECT_EQ(segments_of(""), segments{});
     EXPECT_EQ(segments_of("/"), segments{});
@@ -54,7 +52,7 @@ TEST(segments_view, segments_table) {
     EXPECT_TRUE(path_view("//a").is_absolute());
 }
 
-TEST(segments_view, segments_count_and_index) {
+TEST(segments_view, count_and_index) {
     for (const std::string_view path : {"", "/", "/a/b/", "a//b", "//a", "a", "/a"}) {
         const segments_view view = path_view(path);
         const std::vector<std::string_view> expected = segments_of(path);
@@ -70,7 +68,7 @@ TEST(segments_view, segments_count_and_index) {
     EXPECT_EQ(empty.begin(), empty.end());
 }
 
-TEST(segments_view, segments_point_into_the_path_even_when_empty) {
+TEST(segments_view, point_into_the_path_even_when_empty) {
     constexpr std::string_view path = "/a//bc/";
     const segments_view view = path_view(path);
     std::vector<std::size_t> offsets;

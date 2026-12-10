@@ -1,5 +1,4 @@
-// Must not compile (CONST-2): the URI literal has a letter in its port, an invalid port. Its twin
-// compile_pass_invalid_port.cpp differs only in the literal, and must compile.
+// A letter in the port.
 
 #include "uripp/parse.hpp"
 

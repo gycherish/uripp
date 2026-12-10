@@ -22,8 +22,6 @@ using uripp::params_view;
 using uripp::query_rules;
 using uripp_test::error_of;
 
-// Query parameters (design section 9)
-
 /// The view of the parameters of a query the library has validated.
 auto params_of(std::string_view query, const query_rules& rules = {}) -> params_view {
     return uripp::detail::access::construct<params_view>(query, rules);
@@ -43,7 +41,7 @@ auto listed(const params_view& view) -> std::vector<std::string> {
     return out;
 }
 
-TEST(params_view, params_view_models_a_borrowed_forward_view) {
+TEST(params_view, models_a_borrowed_forward_view) {
     static_assert(std::ranges::forward_range<params_view>);
     static_assert(std::ranges::borrowed_range<params_view>);
     static_assert(std::ranges::view<params_view>);
@@ -51,7 +49,7 @@ TEST(params_view, params_view_models_a_borrowed_forward_view) {
     static_assert(std::ranges::forward_range<decltype(params_of("").find_all(""))>);
 }
 
-TEST(params_view, params_splitting) {
+TEST(params_view, splits_the_query_at_separators) {
     using items = std::vector<std::string>;
     EXPECT_EQ(listed(params_of("")), items{});
     EXPECT_EQ(listed(params_of("a=1&&b")), (items{"a=1", "", "b"}));

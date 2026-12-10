@@ -5,9 +5,7 @@
 #include "uripp/uri_base.hpp"
 
 #include <compare>
-#include <concepts>
 #include <cstddef>
-#include <format>
 #include <functional>
 #include <string_view>
 
@@ -21,7 +19,6 @@ public:
     /// The empty relative reference.
     constexpr uri_view() noexcept = default;
 
-    /// The text that was parsed.
     [[nodiscard]] constexpr auto text() const noexcept -> std::string_view { return m_text; }
 
     /// Whether the texts are equal byte for byte.
@@ -45,21 +42,6 @@ private:
 };
 
 } // namespace uripp
-
-/// Formats the whole text of a URI view or value, not its display text, with the format specification of a string:
-/// fill, alignment, width and precision.
-// The constraint limits the specialization to types derived from uri_base, which are program-defined, as
-// [namespace.std] requires; the check does not look at the constraint of a partial specialization.
-// NOLINTBEGIN(bugprone-std-namespace-modification)
-template <class Uri>
-requires std::derived_from<Uri, uripp::uri_base>
-struct std::formatter<Uri, char> : std::formatter<std::string_view, char> {
-    template <class FormatContext>
-    auto format(const Uri& uri, FormatContext& ctx) const -> typename FormatContext::iterator {
-        return std::formatter<std::string_view, char>::format(uri.text(), ctx);
-    }
-};
-// NOLINTEND(bugprone-std-namespace-modification)
 
 /// The hash of the text: views of the same text hash alike, and a URI value hashes as its view.
 template <> struct std::hash<uripp::uri_view> {

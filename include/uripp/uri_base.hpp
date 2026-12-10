@@ -12,9 +12,8 @@
 #include "uripp/types.hpp"
 
 #include <concepts>
-#include <cstddef>
 #include <cstdint>
-#include <expected>
+#include <format>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -37,8 +36,10 @@ class uri_view;
 /// changes or is destroyed: on a temporary object, until the end of the full expression.
 class uri_base {
 public:
-    // Whether each component exists. An empty component exists: "http://a/?" has an empty query, "http://a/" has no
-    // query. The path always exists.
+    /// @name Existence
+    /// Whether each component exists. An empty component exists: "http://a/?" has an empty query, "http://a/" has no
+    /// query. The path always exists.
+    ///@{
 
     [[nodiscard]] constexpr auto has_scheme(this const auto& self) noexcept -> bool {
         return exists(self, detail::component::scheme);
@@ -82,16 +83,18 @@ public:
         return exists(self, detail::component::fragment);
     }
 
-    // The original forms: the part of the text, neither copied nor changed, without delimiters; empty when the
-    // component is missing.
+    ///@}
 
-    /// The original form of the scheme, without its ':'; its case is that of the text.
+    /// @name Original forms
+    /// The part of the text, neither copied nor changed, without delimiters; empty when the component is missing.
+    ///@{
+
+    /// Its case is that of the text.
     [[nodiscard]] constexpr auto scheme(this const auto& self) noexcept -> std::string_view {
         return original(self, detail::component::scheme);
     }
 
-    /// The original form of the authority, without its "//": userinfo, host and port. It has no decoded form, since
-    /// decoding it whole would confuse its delimiters.
+    /// It has no decoded form, since decoding it whole would confuse its delimiters.
     [[nodiscard]] constexpr auto authority(this const auto& self) noexcept -> std::string_view {
         return original(self, detail::component::authority);
     }
@@ -100,22 +103,22 @@ public:
         return original(self, detail::component::userinfo);
     }
 
-    /// The original form of the user: the userinfo before its first ':', or all of it.
+    /// The userinfo before its first ':', or all of it.
     [[nodiscard]] constexpr auto user(this const auto& self) noexcept -> std::string_view {
         return original(self, detail::component::user);
     }
 
-    /// The original form of the password: the userinfo after its first ':'.
+    /// The userinfo after its first ':'.
     [[nodiscard]] constexpr auto password(this const auto& self) noexcept -> std::string_view {
         return original(self, detail::component::password);
     }
 
-    /// The original form of the host; an IP literal keeps its brackets, as in "[::1]".
+    /// An IP literal keeps its brackets, as in "[::1]".
     [[nodiscard]] constexpr auto host(this const auto& self) noexcept -> std::string_view {
         return original(self, detail::component::host);
     }
 
-    /// The original form of the port, digits only, without its ':'.
+    /// Digits only, possibly none.
     [[nodiscard]] constexpr auto port(this const auto& self) noexcept -> std::string_view {
         return original(self, detail::component::port);
     }
@@ -132,99 +135,58 @@ public:
         return original(self, detail::component::fragment);
     }
 
-    // The decoded forms: each "%XX" decoded to one byte; '+' and every other byte unchanged. Each is a new string,
-    // empty when the component is missing. They never fail: parsing has checked every '%'.
+    ///@}
+
+    /// @name Decoded forms
+    /// Each "%XX" decoded to one byte; '+' and every other byte unchanged. Each is a new string, empty when the
+    /// component is missing. They never fail: parsing has checked every '%'.
+    ///@{
 
     [[nodiscard]] auto decoded_userinfo(this const auto& self) -> std::string {
-        return detail::decode_valid(original(self, detail::component::userinfo), false);
+        return decoded(self, detail::component::userinfo);
     }
 
     [[nodiscard]] auto decoded_user(this const auto& self) -> std::string {
-        return detail::decode_valid(original(self, detail::component::user), false);
+        return decoded(self, detail::component::user);
     }
 
     [[nodiscard]] auto decoded_password(this const auto& self) -> std::string {
-        return detail::decode_valid(original(self, detail::component::password), false);
+        return decoded(self, detail::component::password);
     }
 
-    /// The decoded form of the path. A decoded '/' cannot be told from one that was "%2F"; to tell them apart, decode
-    /// segment by segment with segments().decoded().
+    /// A decoded '/' cannot be told from one that was "%2F"; to tell them apart, decode segment by segment with
+    /// segments().decoded().
     [[nodiscard]] auto decoded_path(this const auto& self) -> std::string {
-        return detail::decode_valid(original(self, detail::component::path), false);
+        return decoded(self, detail::component::path);
     }
 
-    /// The decoded form of the query. A decoded '&' cannot be told from one that was "%26"; to tell them apart,
-    /// decode parameter by parameter with params().
+    /// A decoded '&' cannot be told from one that was "%26"; to tell them apart, decode parameter by parameter with
+    /// params().
     [[nodiscard]] auto decoded_query(this const auto& self) -> std::string {
-        return detail::decode_valid(original(self, detail::component::query), false);
+        return decoded(self, detail::component::query);
     }
 
     [[nodiscard]] auto decoded_fragment(this const auto& self) -> std::string {
-        return detail::decode_valid(original(self, detail::component::fragment), false);
+        return decoded(self, detail::component::fragment);
     }
 
-    [[nodiscard]] constexpr auto reference_kind(this const auto& self) noexcept -> uripp::reference_kind {
-        if (self.has_scheme()) {
-            return uripp::reference_kind::uri;
-        }
-        if (self.has_authority()) {
-            return uripp::reference_kind::network_path;
-        }
-        if (self.path().starts_with('/')) {
-            return uripp::reference_kind::absolute_path;
-        }
-        return uripp::reference_kind::relative_path;
-    }
+    ///@}
+
+    [[nodiscard]] constexpr auto reference_kind(this const auto& self) noexcept -> uripp::reference_kind;
 
     /// The number of the port: nothing when the port is missing or empty; otherwise its decimal value, leading zeros
     /// allowed, so "0080" is 80. Fails with port_out_of_range above 65535; the arithmetic cannot overflow, however
     /// many digits the port has.
-    [[nodiscard]] constexpr auto port_number(this const auto& self) noexcept -> result<std::optional<std::uint16_t>> {
-        const std::string_view port = original(self, detail::component::port);
-        if (port.empty()) {
-            return std::optional<std::uint16_t>{};
-        }
-        std::size_t pos = 0;
-        while (pos < port.size() && port[pos] == '0') {
-            ++pos;
-        }
-        // Beyond 5 significant digits the number exceeds 65535; up to 5 it fits std::uint32_t.
-        if (port.size() - pos > 5) {
-            return std::unexpected{uripp::error::port_out_of_range};
-        }
-        std::uint32_t value = 0;
-        for (; pos < port.size(); ++pos) {
-            value = (value * 10U) + static_cast<std::uint32_t>(port[pos] - '0');
-        }
-        if (value > 65535U) {
-            return std::unexpected{uripp::error::port_out_of_range};
-        }
-        return std::optional<std::uint16_t>{static_cast<std::uint16_t>(value)};
-    }
+    [[nodiscard]] constexpr auto port_number(this const auto& self) noexcept -> result<std::optional<std::uint16_t>>;
 
     /// The port that the URI uses: the number of its port when it has one; otherwise the default port of its scheme in
     /// the built-in scheme table; otherwise nothing. Fails as port_number() does.
-    [[nodiscard]] constexpr auto effective_port(this const auto& self) noexcept
-        -> result<std::optional<std::uint16_t>> {
-        const result<std::optional<std::uint16_t>> number = self.port_number();
-        if (!number || number->has_value() || !self.has_scheme()) {
-            return number;
-        }
-        return uripp::default_port(self.scheme());
-    }
+    [[nodiscard]] constexpr auto effective_port(this const auto& self) noexcept -> result<std::optional<std::uint16_t>>;
 
     /// The port that the URI uses, as effective_port() gives it, with the default ports of `table`.
     [[nodiscard]] auto effective_port(this const auto& self, const scheme_table& table) noexcept
-        -> result<std::optional<std::uint16_t>> {
-        const result<std::optional<std::uint16_t>> number = self.port_number();
-        if (!number || number->has_value() || !self.has_scheme()) {
-            return number;
-        }
-        return table.default_port(self.scheme());
-    }
+        -> result<std::optional<std::uint16_t>>;
 
-    /// The kind of the host, decided when the text was parsed, whatever the scheme; host_kind::none when there is no
-    /// authority.
     [[nodiscard]] constexpr auto host_kind(this const auto& self) noexcept -> uripp::host_kind {
         return offsets(self).host_kind();
     }
@@ -239,59 +201,20 @@ public:
 
     /// The IPv6 address of a host of kind ipv6, computed anew from the text; otherwise nothing. Its RFC 5952 text is
     /// `to_string()` of the address.
-    [[nodiscard]] constexpr auto host_ipv6(this const auto& self) noexcept -> std::optional<ipv6_address> {
-        if (self.host_kind() != uripp::host_kind::ipv6) {
-            return std::nullopt;
-        }
-        const result<ipv6_address> address = detail::parse_ipv6(self.host_address());
-        if (!address) {
-            return std::nullopt;
-        }
-        return *address;
-    }
+    [[nodiscard]] constexpr auto host_ipv6(this const auto& self) noexcept -> std::optional<ipv6_address>;
 
     /// The version and the address of a host of kind ipvfuture, both parts of the text; otherwise nothing.
-    [[nodiscard]] constexpr auto host_ipvfuture(this const auto& self) noexcept -> std::optional<ipvfuture> {
-        if (self.host_kind() != uripp::host_kind::ipvfuture) {
-            return std::nullopt;
-        }
-        const result<ipvfuture> address = detail::parse_ipvfuture(self.host_address());
-        if (!address) {
-            return std::nullopt;
-        }
-        return *address;
-    }
+    [[nodiscard]] constexpr auto host_ipvfuture(this const auto& self) noexcept -> std::optional<ipvfuture>;
 
     /// The text of the address of an IP literal, without its brackets: "::1" for "[::1]"; otherwise the host.
-    [[nodiscard]] constexpr auto host_address(this const auto& self) noexcept -> std::string_view {
-        const std::string_view host = self.host();
-        const uripp::host_kind kind = self.host_kind();
-        if (kind == uripp::host_kind::ipv6 || kind == uripp::host_kind::ipvfuture) {
-            return std::string_view{host.data() + 1, host.size() - 2};
-        }
-        return host;
-    }
+    [[nodiscard]] constexpr auto host_address(this const auto& self) noexcept -> std::string_view;
 
     /// The decoded form of the host. A host name is decoded, and fails with delimiter_in_decoded_host when a "%XX"
     /// decodes to a control byte, a space, DEL, or one of "/\?#@:[]%"; the original form stays readable. An IP
     /// literal holds no '%': it is returned as it is and never fails. Without an authority it is empty.
-    [[nodiscard]] auto decoded_host(this const auto& self) -> result<std::string> {
-        const std::string_view host = self.host();
-        if (self.host_kind() != uripp::host_kind::name) {
-            return std::string{host};
-        }
-        // The raw bytes of a host name are all allowed, so only the decoded ones need checking.
-        for (std::size_t pos = 0; pos < host.size();) {
-            const detail::decoded_byte decoded = detail::decode_at(host, pos, false);
-            if (decoded.from_percent && detail::is_forbidden_in_decoded_host(decoded.value)) {
-                return std::unexpected{uripp::error::delimiter_in_decoded_host};
-            }
-            pos = decoded.next;
-        }
-        return detail::decode_valid(host, false);
-    }
+    [[nodiscard]] auto decoded_host(this const auto& self) -> result<std::string>;
 
-    /// The segments of the path. A segment's decoded form is in segments().decoded().
+    /// A segment's decoded form is in segments().decoded().
     [[nodiscard]] constexpr auto segments(this const auto& self) noexcept -> segments_view {
         return detail::access::construct<segments_view>(self.path());
     }
@@ -303,19 +226,7 @@ public:
 
     /// The text without the password and the ':' before it, for logs and display: "http://u:secret@h/" gives
     /// "http://u@h/". Without a password it is the text.
-    [[nodiscard]] auto display_text(this const auto& self) -> std::string {
-        const std::string_view text = text_of(self);
-        if (!self.has_password()) {
-            return std::string{text};
-        }
-        const detail::text_range password = where(self, detail::component::password);
-        const std::size_t colon = password.begin - 1;
-        std::string out;
-        out.reserve(text.size() - (password.end - colon));
-        out.append(text.substr(0, colon));
-        out.append(text.substr(password.end));
-        return out;
-    }
+    [[nodiscard]] auto display_text(this const auto& self) -> std::string;
 
 private:
     friend class uri;
@@ -365,6 +276,10 @@ private:
         return offsets(uri).slice(c, text_of(uri));
     }
 
+    [[nodiscard]] static auto decoded(const auto& uri, detail::component c) -> std::string {
+        return detail::decode_valid(original(uri, c), false);
+    }
+
     detail::offset_table m_offsets{};
 };
 
@@ -377,3 +292,20 @@ auto operator<<(std::ostream& os, const Uri& uri) -> std::ostream& {
 }
 
 } // namespace uripp
+
+/// Formats the whole text of a URI view or value, not its display text, with the format specification of a string:
+/// fill, alignment, width and precision.
+// The constraint limits the specialization to types derived from uri_base, which are program-defined, as
+// [namespace.std] requires; the check does not look at the constraint of a partial specialization.
+// NOLINTBEGIN(bugprone-std-namespace-modification)
+template <class Uri>
+requires std::derived_from<Uri, uripp::uri_base>
+struct std::formatter<Uri, char> : std::formatter<std::string_view, char> {
+    template <class FormatContext>
+    auto format(const Uri& uri, FormatContext& ctx) const -> typename FormatContext::iterator {
+        return std::formatter<std::string_view, char>::format(uri.text(), ctx);
+    }
+};
+// NOLINTEND(bugprone-std-namespace-modification)
+
+#include "uripp/impl/uri_base.ipp"

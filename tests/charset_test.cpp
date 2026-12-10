@@ -19,12 +19,18 @@ using uripp_test::sub_delims;
 using uripp_test::unreserved;
 using namespace std::string_view_literals;
 
+auto expect_members(const std::vector<std::pair<charset, std::string>>& cases) -> void {
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        EXPECT_EQ(members(cases[i].first), sorted_set(cases[i].second)) << "case " << i;
+    }
+}
+
 TEST(charset, empty_charset_contains_no_byte) {
     EXPECT_EQ(members(charset{}), "");
     EXPECT_EQ(members(charset{""}), "");
 }
 
-TEST(charset, charset_from_string_holds_exactly_its_bytes) {
+TEST(charset, from_string_holds_exactly_its_bytes) {
     EXPECT_EQ(members(charset{"zay"}), "ayz");
     EXPECT_EQ(members(charset{"aa"}), "a");
     const std::string with_nul{"\0\x7F\x80\xFF", 4};
@@ -32,7 +38,7 @@ TEST(charset, charset_from_string_holds_exactly_its_bytes) {
     EXPECT_EQ(members(charset{all_bytes()}), all_bytes());
 }
 
-TEST(charset, charset_takes_bytes_as_unsigned) {
+TEST(charset, takes_bytes_as_unsigned) {
     const charset high{"\xC3\xA9"};
     EXPECT_TRUE(high.contains('\xC3'));
     EXPECT_TRUE(high.contains(static_cast<char>(0xA9)));
@@ -40,7 +46,7 @@ TEST(charset, charset_takes_bytes_as_unsigned) {
     EXPECT_FALSE(high.contains('\x29'));
 }
 
-TEST(charset, charset_union_difference_and_equality) {
+TEST(charset, union_difference_and_equality) {
     const charset ab{"ab"};
     const charset bc{"bc"};
     EXPECT_EQ(members(ab | bc), "abc");
@@ -56,7 +62,7 @@ TEST(charset, charset_union_difference_and_equality) {
 TEST(charset, public_charsets_hold_the_bytes_of_rfc_3986) {
     const std::string u = unreserved();
     const std::string s{sub_delims};
-    const std::vector<std::pair<charset, std::string>> cases{
+    expect_members({
         {uripp::unreserved_chars, u},
         {uripp::gen_delim_chars, ":/?#[]@"},
         {uripp::sub_delim_chars, s},
@@ -70,10 +76,7 @@ TEST(charset, public_charsets_hold_the_bytes_of_rfc_3986) {
         {uripp::query_chars, u + s + ":@/?"},
         {uripp::param_chars, u + "!$'()*,;" + ":@/?"},
         {uripp::fragment_chars, u + s + ":@/?"},
-    };
-    for (std::size_t i = 0; i < cases.size(); ++i) {
-        EXPECT_EQ(members(cases[i].first), sorted_set(cases[i].second)) << "case " << i;
-    }
+    });
 }
 
 TEST(charset, charsets_of_single_rules_hold_the_bytes_of_rfc_3986) {
@@ -81,17 +84,14 @@ TEST(charset, charsets_of_single_rules_hold_the_bytes_of_rfc_3986) {
     const std::string s{sub_delims};
     const std::string alpha{uripp_test::alpha};
     const std::string digit{uripp_test::digit};
-    const std::vector<std::pair<charset, std::string>> cases{
+    expect_members({
         {uripp::alpha_chars, alpha},
         {uripp::digit_chars, digit},
         {uripp::hexdig_chars, "0123456789ABCDEFabcdef"},
         {uripp::scheme_chars, alpha + digit + "+-."},
         {uripp::segment_nc_chars, u + s + "@"},
         {uripp::ipvfuture_chars, u + s + ":"},
-    };
-    for (std::size_t i = 0; i < cases.size(); ++i) {
-        EXPECT_EQ(members(cases[i].first), sorted_set(cases[i].second)) << "case " << i;
-    }
+    });
 }
 
 TEST(charset, param_chars_exclude_separators_and_hash) {
@@ -103,13 +103,7 @@ TEST(charset, param_chars_exclude_separators_and_hash) {
 }
 
 TEST(charset, bytes_never_allowed_are_in_no_public_charset) {
-    std::string never = "\"<>\\^`{|}%";
-    for (int b = 0; b <= 0x20; ++b) {
-        never.push_back(static_cast<char>(b));
-    }
-    for (int b = 0x7F; b <= 0xFF; ++b) {
-        never.push_back(static_cast<char>(b));
-    }
+    const std::string never = uripp_test::never_allowed() + "%";
     const std::vector<charset> sets{uripp::alpha_chars, uripp::digit_chars, uripp::hexdig_chars,
         uripp::unreserved_chars, uripp::gen_delim_chars, uripp::sub_delim_chars, uripp::scheme_chars, uripp::pchars,
         uripp::userinfo_chars, uripp::user_chars, uripp::password_chars, uripp::host_name_chars, uripp::path_chars,

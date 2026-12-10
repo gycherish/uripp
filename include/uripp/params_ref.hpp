@@ -2,9 +2,11 @@
 
 #include "uripp/charset.hpp"
 #include "uripp/detail/access.hpp"
-#include "uripp/detail/assemble.hpp"
+#include "uripp/detail/piece.hpp"
+#include "uripp/detail/text_range.hpp"
 #include "uripp/error.hpp"
 #include "uripp/params_view.hpp"
+#include "uripp/percent_encoding.hpp"
 #include "uripp/types.hpp"
 
 #include <cstddef>
@@ -30,55 +32,100 @@ class params_ref {
 public:
     using iterator = params_view::iterator;
 
-    [[nodiscard]] auto begin() const noexcept -> iterator;
-    [[nodiscard]] auto end() const noexcept -> iterator;
-    /// Whether there are no parameters: the query is missing or empty.
-    [[nodiscard]] auto empty() const noexcept -> bool;
-    /// The number of parameters, counted anew on each call.
-    [[nodiscard]] auto size() const noexcept -> std::size_t;
-    /// Parameter `i`, found by a linear scan. Precondition: i < size(), checked by assert.
-    [[nodiscard]] auto operator[](std::size_t i) const noexcept -> param_view;
-    /// The first parameter whose decoded key equals `key`, a decoded byte string; end() when there is none.
-    [[nodiscard]] auto find(std::string_view key) const noexcept -> iterator;
-    /// A lazy forward range of the parameters whose decoded key equals `key`, valid until the value changes.
-    [[nodiscard]] auto find_all(std::string_view key) const;
-    [[nodiscard]] auto contains(std::string_view key) const noexcept -> bool;
-    /// All the parameters, as params_view::to_vector gives them.
-    [[nodiscard]] auto to_vector() const -> result<std::vector<param_view>>;
+    [[nodiscard]] auto begin() const noexcept -> iterator { return current().begin(); }
 
-    // Each `pos` must be an iterator of the query as it is now, end() included, checked by assert. An original key
-    // must be query characters and valid "%XX" without a separator or '='; an original value, without a separator;
-    // otherwise invalid_character or invalid_percent_encoding. A decoded key or value is encoded with param_chars,
-    // without ';' too when it separates, and a space is written '+' with plus_as_space. On failure the value is
-    // unchanged.
+    [[nodiscard]] auto end() const noexcept -> iterator { return current().end(); }
+
+    /// Whether there are no parameters: the query is missing or empty.
+    [[nodiscard]] auto empty() const noexcept -> bool { return current().empty(); }
+
+    /// @copydoc params_view::size()
+    [[nodiscard]] auto size() const noexcept -> std::size_t { return current().size(); }
+
+    /// @copydoc params_view::operator[]
+    [[nodiscard]] auto operator[](std::size_t i) const noexcept -> param_view { return current()[i]; }
+
+    /// @copydoc params_view::find
+    [[nodiscard]] auto find(std::string_view key) const noexcept -> iterator { return current().find(key); }
+
+    /// A lazy forward range of the parameters whose decoded key equals `key`, valid until the value changes; `key`
+    /// must outlive the range.
+    [[nodiscard]] auto find_all(std::string_view key) const { return current().find_all(key); }
+
+    /// @copydoc params_view::contains
+    [[nodiscard]] auto contains(std::string_view key) const noexcept -> bool { return current().contains(key); }
+
+    /// @copydoc params_view::to_vector()
+    [[nodiscard]] auto to_vector() const -> result<std::vector<param_view>> { return current().to_vector(); }
+
+    /// @name Editing
+    /// Each `pos` must be an iterator of the query as it is now, end() included, checked by assert. An original key
+    /// must be query characters and valid "%XX" without a separator or '='; an original value, without a separator;
+    /// otherwise invalid_character or invalid_percent_encoding. A decoded key or value is encoded with param_chars,
+    /// without ';' too when it separates, and a space is written '+' with plus_as_space. On failure the value is
+    /// unchanged.
+    ///@{
 
     /// Appends a parameter; returns the iterator to it.
-    [[nodiscard]] auto append(std::string_view key, std::optional<std::string_view> value) -> result<iterator>;
-    [[nodiscard]] auto append_decoded(std::string_view key, std::optional<std::string_view> value) -> result<iterator>;
+    [[nodiscard]] auto append(std::string_view key, std::optional<std::string_view> value) -> result<iterator> {
+        return insert(end(), key, value);
+    }
+
+    [[nodiscard]] auto append_decoded(std::string_view key, std::optional<std::string_view> value) -> result<iterator> {
+        return insert_decoded(end(), key, value);
+    }
+
     /// Inserts a parameter before `pos`; returns the iterator to it.
     [[nodiscard]] auto insert(iterator pos, std::string_view key, std::optional<std::string_view> value)
-        -> result<iterator>;
+        -> result<iterator> {
+        return original_param(key, value).and_then([this, pos](const detail::piece_list& param) -> result<iterator> {
+            return insert_param(pos, param);
+        });
+    }
+
     [[nodiscard]] auto insert_decoded(iterator pos, std::string_view key, std::optional<std::string_view> value)
-        -> result<iterator>;
+        -> result<iterator> {
+        return insert_param(pos, encoded_param(key, value));
+    }
+
     /// Replaces the parameter at `pos`, which is not end(); returns the iterator to it.
     [[nodiscard]] auto replace(iterator pos, std::string_view key, std::optional<std::string_view> value)
-        -> result<iterator>;
+        -> result<iterator> {
+        return original_param(key, value).and_then([this, pos](const detail::piece_list& param) -> result<iterator> {
+            return replace_param(pos, param);
+        });
+    }
+
     [[nodiscard]] auto replace_decoded(iterator pos, std::string_view key, std::optional<std::string_view> value)
-        -> result<iterator>;
+        -> result<iterator> {
+        return replace_param(pos, encoded_param(key, value));
+    }
+
     /// Erases the parameter at `pos`, which is not end(); returns the iterator to the parameter that followed it. It
     /// never fails and never allocates.
     auto erase(iterator pos) noexcept -> iterator;
+
     /// Erases every parameter whose decoded key equals `key`, a decoded byte string, which may refer to the query;
     /// returns how many. It never fails and never allocates.
     auto erase(std::string_view key) noexcept -> std::size_t;
+
     /// With parameters whose decoded key equals `key`, gives the first the value `value`, an original form, keeps
     /// its key text, and erases the others; without, appends the parameter with `key` encoded. Returns the iterator
     /// to the parameter set.
-    [[nodiscard]] auto set(std::string_view key, std::optional<std::string_view> value) -> result<iterator>;
+    [[nodiscard]] auto set(std::string_view key, std::optional<std::string_view> value) -> result<iterator> {
+        return original_value(value).and_then(
+            [this, key](const std::optional<detail::piece>& v) -> result<iterator> { return set_param(key, v); });
+    }
+
     /// As set, with `value` a decoded form.
-    [[nodiscard]] auto set_decoded(std::string_view key, std::optional<std::string_view> value) -> result<iterator>;
+    [[nodiscard]] auto set_decoded(std::string_view key, std::optional<std::string_view> value) -> result<iterator> {
+        return set_param(key, encoded_value(value));
+    }
+
     /// Removes the query, with its '?'.
     auto clear() noexcept -> void;
+
+    ///@}
 
 private:
     friend struct detail::access;
@@ -86,29 +133,67 @@ private:
     params_ref(uri& owner, const query_rules& rules) noexcept : m_uri{&owner}, m_rules{rules} {}
 
     [[nodiscard]] auto current() const noexcept -> params_view;
+
     /// Where the parameter at `pos` starts in the query.
     [[nodiscard]] auto offset_of(iterator pos) const noexcept -> std::size_t;
+
     /// The parameter that starts `offset` bytes into the query; end() when none does.
     [[nodiscard]] auto param_at(std::size_t offset) const noexcept -> iterator;
-    [[nodiscard]] auto separators() const noexcept -> charset;
-    [[nodiscard]] auto encoded(std::string_view bytes) const noexcept -> detail::piece;
-    [[nodiscard]] auto validate(std::string_view key, std::optional<std::string_view> value) const noexcept
-        -> result<void>;
-    /// The pieces of a parameter: the key, and with a value '=' and the value.
-    [[nodiscard]] static auto param(const detail::piece& key, const std::optional<detail::piece>& value) noexcept
-        -> detail::pieces;
-    [[nodiscard]] auto insert_param(iterator pos, const detail::pieces& param) -> result<iterator>;
-    [[nodiscard]] auto replace_param(iterator pos, const detail::pieces& param) -> result<iterator>;
+
+    [[nodiscard]] auto value_chars() const noexcept -> charset {
+        return query_chars - (m_rules.semicolon_separator ? charset{"&;"} : charset{"&"});
+    }
+
+    [[nodiscard]] auto key_chars() const noexcept -> charset { return value_chars() - charset{"="}; }
+
+    [[nodiscard]] auto encode_chars() const noexcept -> charset {
+        return m_rules.semicolon_separator ? param_chars - charset{";"} : param_chars;
+    }
+
+    [[nodiscard]] auto encoded(std::string_view bytes) const noexcept -> detail::piece {
+        return detail::piece::encoded(bytes, encode_chars(), m_rules.plus_as_space);
+    }
+
+    /// The key, and with a value '=' and the value.
+    [[nodiscard]] static auto param_pieces(const detail::piece& key, const std::optional<detail::piece>& value) noexcept
+        -> detail::piece_list {
+        if (!value) {
+            return {key};
+        }
+        return {key, detail::piece{"="}, *value};
+    }
+
+    [[nodiscard]] auto original_value(std::optional<std::string_view> value) const noexcept
+        -> result<std::optional<detail::piece>>;
+
+    [[nodiscard]] auto encoded_value(std::optional<std::string_view> value) const noexcept
+        -> std::optional<detail::piece> {
+        return value.transform([this](std::string_view v) -> detail::piece { return encoded(v); });
+    }
+
+    [[nodiscard]] auto original_param(std::string_view key, std::optional<std::string_view> value) const noexcept
+        -> result<detail::piece_list>;
+
+    [[nodiscard]] auto encoded_param(std::string_view key, std::optional<std::string_view> value) const noexcept
+        -> detail::piece_list {
+        return param_pieces(encoded(key), encoded_value(value));
+    }
+
+    [[nodiscard]] auto insert_param(iterator pos, const detail::piece_list& param) -> result<iterator>;
+
+    [[nodiscard]] auto replace_param(iterator pos, const detail::piece_list& param) -> result<iterator>;
+
     [[nodiscard]] auto set_param(std::string_view key, const std::optional<detail::piece>& value) -> result<iterator>;
+
     /// Rewrites the query to `query`, removing it when there is none, and returns the parameter that starts `focus`
     /// bytes into it; end() for detail::no_position.
-    [[nodiscard]] auto rewrite(const detail::pieces* query, std::size_t focus) -> result<iterator>;
+    [[nodiscard]] auto rewrite_at(const detail::piece_list* query, std::size_t focus) -> result<iterator>;
 
-    uri* m_uri;
-    query_rules m_rules;
+    uri* m_uri{};
+    query_rules m_rules{};
 };
 
 } // namespace uripp
 
-// The members that use uri are defined there, after it.
+// The definitions are included at the end of uri.hpp, because of the circular dependency.
 #include "uripp/uri.hpp"

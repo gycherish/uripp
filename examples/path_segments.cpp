@@ -31,6 +31,7 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     for (const std::string_view path : {"", "/", "/a/b/", "a//b"}) {
         const auto other = uripp::parse(path);
         if (!other) {
+            std::cout << std::format("unexpected error: {}\n", make_error_code(other.error()).message());
             return 1;
         }
         std::string list;
@@ -46,11 +47,23 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     uripp::uri file{*uri};
     uripp::segments_ref edit = file.segments();
     edit.pop_back();
-    if (!edit.push_back_decoded("report v3.pdf") || !edit.replace_decoded(std::ranges::next(edit.begin()), "a/c")) {
+    const uripp::result<void> pushed = edit.push_back_decoded("report v3.pdf");
+    if (!pushed) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(pushed.error()).message());
+        return 1;
+    }
+    const auto replaced = edit.replace_decoded(std::ranges::next(edit.begin()), "a/c");
+    if (!replaced) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(replaced.error()).message());
         return 1;
     }
     const uripp::result<void> invalid = edit.push_back("a b");
-    if (invalid || file.text() != "https://example.com/files/a%2Fc/report%20v3.pdf") {
+    if (invalid) {
+        std::cout << "unexpected success\n";
+        return 1;
+    }
+    if (file.text() != "https://example.com/files/a%2Fc/report%20v3.pdf") {
+        std::cout << std::format("unexpected text: {}\n", file);
         return 1;
     }
     std::cout << std::format("edited: {}; push_back(\"a b\"): {}\n", file, make_error_code(invalid.error()).message());
@@ -59,10 +72,15 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     // scheme; the '.' is a segment, and the returned iterator points past it.
     auto relative = uripp::uri::parse("a/b:c");
     if (!relative) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(relative.error()).message());
         return 1;
     }
     uripp::segments_ref relative_segments = relative->segments();
     const auto next = relative_segments.erase(relative_segments.begin());
     std::cout << std::format("\"a/b:c\" without its first segment: {}, next segment {}\n", *relative, *next);
-    return relative->text() == "./b:c" && *next == "b:c" ? 0 : 1;
+    if (relative->text() != "./b:c" || *next != "b:c") {
+        std::cout << std::format("unexpected text: {}\n", *relative);
+        return 1;
+    }
+    return 0;
 }

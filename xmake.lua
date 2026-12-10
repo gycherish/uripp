@@ -9,6 +9,7 @@ target("uripp")
     set_kind("headeronly")
     add_includedirs("include", {public = true})
     add_headerfiles("include/(uripp/**.hpp)")
+    add_headerfiles("include/(uripp/**.ipp)")
     add_headerfiles("include/(uripp.hpp)")
 target_end()
 

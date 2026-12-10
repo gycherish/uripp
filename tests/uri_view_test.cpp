@@ -32,22 +32,13 @@ namespace {
 
 using uripp::error;
 using uripp::host_kind;
-using uripp::query_rules;
 using uripp::reference_kind;
 using uripp::scheme_table;
 using uripp::uri_view;
 using uripp_test::error_of;
-
-using port_result = uripp::result<std::optional<std::uint16_t>>;
-
-/// The view of text that must parse; the empty view when it does not.
-auto view_of(std::string_view text) -> uri_view {
-    const uripp::result<uri_view> view = uripp::parse(text);
-    EXPECT_TRUE(view.has_value()) << text << ": " << ::testing::PrintToString(error_of(view));
-    return view ? *view : uri_view{};
-}
-
-// The view
+using uripp_test::port_result;
+using uripp_test::port_value;
+using uripp_test::view_of;
 
 TEST(uri_view, default_view_is_the_empty_relative_reference) {
     const uri_view empty;
@@ -86,8 +77,6 @@ TEST(uri_view, only_the_default_constructor_is_public) {
     static_assert(!std::is_constructible_v<uri_view, std::string_view>);
 }
 
-// Components
-
 /// The components of a reference; a missing one is nothing.
 struct parts {
     std::optional<std::string_view> scheme{};
@@ -103,7 +92,7 @@ struct parts {
     std::optional<std::string_view> fragment{};
 };
 
-/// The original form when the component exists, or nothing.
+/// Nothing for a missing component, whose original form must then be empty.
 auto present(bool exists, std::string_view original) -> std::optional<std::string_view> {
     if (!exists) {
         EXPECT_TRUE(original.empty()) << "a missing component is empty";
@@ -252,11 +241,7 @@ TEST(uri_view, reference_kinds) {
     EXPECT_EQ(view_of("").reference_kind(), reference_kind::relative_path);
 }
 
-// Ports
-
 auto port_number_of(std::string_view text) -> port_result { return view_of(text).port_number(); }
-
-auto port_value(std::uint16_t value) -> port_result { return std::optional<std::uint16_t>{value}; }
 
 TEST(uri_view, port_numbers) {
     EXPECT_EQ(port_number_of("http://h/"), port_result{std::nullopt});
@@ -317,8 +302,6 @@ TEST(uri_view, effective_port_with_a_scheme_table) {
     EXPECT_EQ(view_of("foo://h/").effective_port(scheme_table{}), port_result{std::nullopt});
     EXPECT_EQ(error_of(view_of("foo://h:70000/").effective_port(table)), error::port_out_of_range);
 }
-
-// Hosts
 
 TEST(uri_view, host_kinds_follow_the_parse_whatever_the_scheme) {
     EXPECT_EQ(view_of("foo://192.0.2.1/").host_kind(), host_kind::ipv4);
@@ -387,13 +370,13 @@ TEST(uri_view, decoded_host) {
 }
 
 TEST(uri_view, decoded_host_rejects_delimiters_and_control_bytes) {
-    constexpr std::string_view forbidden = "/\\?#@:[]%";
+    const std::string forbidden = uripp_test::forbidden_in_decoded_host();
     for (unsigned int b = 0; b < 256; ++b) {
         const auto byte = static_cast<char>(b);
         const std::string text = std::format("http://u@a%{:02X}/", b);
         SCOPED_TRACE(text);
         const uripp::result<std::string> decoded = view_of(text).decoded_host();
-        if (b <= 0x20 || b == 0x7F || forbidden.contains(byte)) {
+        if (forbidden.contains(byte)) {
             EXPECT_EQ(error_of(decoded), error::delimiter_in_decoded_host);
         } else {
             EXPECT_EQ(decoded, (uripp::result<std::string>{std::string{'a', byte}}));
@@ -407,8 +390,6 @@ TEST(uri_view, decoded_host_rejects_a_forbidden_byte_anywhere) {
     EXPECT_EQ(view.host(), "%41%2Fb%3A"); // the original form stays readable
     EXPECT_EQ(error_of(view_of("//%0d%0a").decoded_host()), error::delimiter_in_decoded_host);
 }
-
-// Segments and parameters
 
 TEST(uri_view, segments_of_the_path) {
     constexpr std::string_view text = "http://h/a/b%2F//c?x";
@@ -424,32 +405,23 @@ TEST(uri_view, segments_of_the_path) {
     EXPECT_FALSE(view_of("a/b").segments().is_absolute());
 }
 
-TEST(uri_view, params_of_the_query) {
-    const uri_view view = view_of("http://h/?a=1&b=x+y;c=%33&a");
+TEST(uri_view, params_slices_the_query_and_takes_the_rules) {
+    const uri_view view = view_of("http://h/?a=1&b=x+y;C=3#d=4");
     const uripp::params_view params = view.params();
-    EXPECT_EQ(params.size(), 3U);
-    EXPECT_EQ(params[1].value(), "x+y;c=%33");
-    EXPECT_EQ(params[1].decoded_value(), "x+y;c=3");
+    ASSERT_EQ(params.size(), 2U);
     EXPECT_EQ(params[0].text().data(), view.query().data());
-    const uripp::params_view forms = view.params({.semicolon_separator = true, .plus_as_space = true});
-    EXPECT_EQ(forms.size(), 4U);
-    EXPECT_EQ(forms[1].decoded_value(), "x y");
-    EXPECT_EQ(forms.find("c")->decoded_value(), "3");
-    EXPECT_TRUE(view.params({.case_insensitive_keys = true}).contains("A"));
+    EXPECT_EQ(params[1].text(), "b=x+y;C=3");
     EXPECT_TRUE(view_of("http://h/").params().empty());
     EXPECT_TRUE(view_of("http://h/?").params().empty());
     EXPECT_TRUE(view_of("http://h/?#a=b").params().empty());
-}
 
-TEST(uri_view, too_many_params_beyond_the_limit) {
-    const uri_view view = view_of("http://h/?a&b&c#d");
-    EXPECT_EQ(error_of(view.params({.max_params = 2}).to_vector()), error::too_many_params);
-    const auto all = view.params({.max_params = 3}).to_vector();
-    ASSERT_TRUE(all.has_value());
-    EXPECT_EQ(all->size(), 3U);
+    const uripp::params_view forms = view.params(
+        {.semicolon_separator = true, .plus_as_space = true, .case_insensitive_keys = true, .max_params = 2});
+    ASSERT_EQ(forms.size(), 3U);
+    EXPECT_EQ(forms[1].decoded_value(), "x y");
+    EXPECT_TRUE(forms.contains("c"));
+    EXPECT_EQ(error_of(forms.to_vector()), error::too_many_params);
 }
-
-// Serialization
 
 TEST(uri_view, display_text_hides_the_password) {
     EXPECT_EQ(view_of("http://u:secret@h/").display_text(), "http://u@h/");
@@ -476,8 +448,6 @@ TEST(uri_view, format_takes_the_format_specification_of_a_string) {
     EXPECT_EQ(std::format("[{:^17.4}]", view), "[      http       ]");
     EXPECT_EQ(std::format("{0} {0}", uri_view{}), " ");
 }
-
-// Equality, order and hash
 
 TEST(uri_view, equality_and_order_compare_the_text_byte_by_byte) {
     const std::string a1 = "http://a/";

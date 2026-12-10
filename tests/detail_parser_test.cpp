@@ -11,9 +11,9 @@
 #include <cstddef>
 #include <limits>
 #include <optional>
-#include <random>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -27,9 +27,8 @@ using uripp::detail::validate_component;
 using uripp_test::all_components;
 using uripp_test::ends_of;
 using uripp_test::error_of;
-using namespace std::string_view_literals;
+using uripp_test::parsed_offsets;
 
-/// The component when it exists, or nothing.
 auto component_of(const offset_table& table, component c, std::string_view text) -> std::optional<std::string_view> {
     if (!table.has(c, text.size())) {
         return std::nullopt;
@@ -49,7 +48,6 @@ struct parts {
     std::optional<std::string_view> fragment{};
 };
 
-/// Parses `text` and checks its components against `expected`.
 auto expect_parts(std::string_view text, const parts& expected, grammar g = grammar::uri_reference) -> void {
     SCOPED_TRACE(text);
     const uripp::result<offset_table> table = parse_offsets(text, g);
@@ -67,8 +65,6 @@ auto expect_parts(std::string_view text, const parts& expected, grammar g = gram
 auto parse_error(std::string_view text, grammar g = grammar::uri_reference) -> std::optional<error> {
     return error_of(parse_offsets(text, g));
 }
-
-// Decomposition (requirements appendix B.5)
 
 TEST(detail_parser, decomposition_examples) {
     expect_parts("https://user:pw@example.com:8443/a/b?x=1#top",
@@ -113,9 +109,7 @@ TEST(detail_parser, decomposition_examples) {
 
 TEST(detail_parser, existence_of_empty_components) {
     const auto has = [](std::string_view text, component c) -> bool {
-        const auto table = parse_offsets(text);
-        EXPECT_TRUE(table.has_value()) << text;
-        return table && table->has(c, text.size());
+        return parsed_offsets(text).has(c, text.size());
     };
     EXPECT_TRUE(has("http://a/?", component::query));
     EXPECT_FALSE(has("http://a/", component::query));
@@ -138,8 +132,6 @@ TEST(detail_parser, existence_of_empty_components) {
     EXPECT_EQ(table->slice(component::user, "//u:p:q@h"), "u");
     EXPECT_EQ(table->slice(component::password, "//u:p:q@h"), "p:q");
 }
-
-// Grammars (PARSE-1, PARSE-2, PARSE-9)
 
 TEST(detail_parser, uri_reference_takes_a_scheme_and_colon_as_a_uri) {
     expect_parts("a:b", {.scheme = "a", .path = "b"});
@@ -187,9 +179,7 @@ TEST(detail_parser, empty_text_is_an_empty_relative_reference) {
     }
 }
 
-// Errors (design 5.5)
-
-TEST(detail_parser, error_table_of_the_design) {
+TEST(detail_parser, error_table) {
     EXPECT_EQ(parse_error("1a:b"), error::colon_in_first_segment);
     EXPECT_EQ(parse_error("./1a:b"), std::nullopt);
     expect_parts("a//b", {.path = "a//b"});
@@ -237,16 +227,7 @@ TEST(detail_parser, a_missing_scheme_comes_before_any_other_error) {
 }
 
 TEST(detail_parser, forbidden_bytes_are_invalid_in_every_component) {
-    // PARSE-3: controls, space, DEL, bytes from 0x80, and "<>\^`{|}.
-    std::string forbidden;
-    for (int b = 0; b <= 0x20; ++b) {
-        forbidden.push_back(static_cast<char>(b));
-    }
-    for (int b = 0x7F; b <= 0xFF; ++b) {
-        forbidden.push_back(static_cast<char>(b));
-    }
-    forbidden += "\"<>\\^`{|}";
-    for (const char b : forbidden) {
+    for (const char b : uripp_test::never_allowed()) {
         SCOPED_TRACE(static_cast<int>(static_cast<unsigned char>(b)));
         const auto at = [b](std::string_view prefix, std::string_view suffix) -> std::optional<error> {
             std::string text{prefix};
@@ -307,11 +288,7 @@ TEST(detail_parser, first_at_separates_userinfo_and_host) {
 }
 
 TEST(detail_parser, host_kinds) {
-    const auto kind = [](std::string_view text) -> host_kind {
-        const auto table = parse_offsets(text);
-        EXPECT_TRUE(table.has_value()) << text;
-        return table ? table->host_kind() : host_kind::none;
-    };
+    const auto kind = [](std::string_view text) -> host_kind { return parsed_offsets(text).host_kind(); };
     EXPECT_EQ(kind("a:b"), host_kind::none);
     EXPECT_EQ(kind("/a"), host_kind::none);
     EXPECT_EQ(kind("//"), host_kind::name);
@@ -348,7 +325,7 @@ TEST(detail_parser, port_is_digits_of_any_count) {
     expect_parts("//h:", {.host = "h", .kind = host_kind::name, .port = ""});
     expect_parts("//h:0080", {.host = "h", .kind = host_kind::name, .port = "0080"});
     expect_parts("//[::1]:", {.host = "[::1]", .kind = host_kind::ipv6, .port = ""});
-    // A port of a thousand digits parses; only its number is out of range (SEC-2).
+    // A port of a thousand digits parses; only its number is out of range.
     const std::string long_port = "//h:" + std::string(1000, '9') + "/";
     expect_parts(long_port,
         {.host = "h", .kind = host_kind::name, .port = std::string_view{long_port}.substr(4, 1000), .path = "/"});
@@ -386,8 +363,6 @@ TEST(detail_parser, query_and_fragment_allow_slash_and_question_mark) {
     EXPECT_EQ(parse_error("?a#b#c"), error::invalid_character);
 }
 
-// Length (PARSE-10, SEC-2)
-
 TEST(detail_parser, input_longer_than_the_limit_is_input_too_long_whatever_its_content) {
     const std::string bad(5, '\0');
     EXPECT_EQ(error_of(parse_offsets(bad, grammar::uri_reference, 4)), error::input_too_long);
@@ -412,8 +387,6 @@ TEST(detail_parser, default_limit_is_max_length) {
     EXPECT_EQ(parse_offsets(long_text, grammar::uri_reference),
         parse_offsets(long_text, grammar::uri_reference, uripp::max_length));
 }
-
-// Consistency of the grammars, and round trips, over many generated inputs
 
 /// Checks what every successful parse must satisfy.
 auto check_table(std::string_view text, const offset_table& table) -> void {
@@ -464,16 +437,12 @@ auto check_table(std::string_view text, const offset_table& table) -> void {
 }
 
 TEST(detail_parser, generated_inputs_agree_across_grammars_and_round_trip) {
-    constexpr std::string_view alphabet = "a1v.:/?#@[]%Ff &=-";
-    std::mt19937 random{20261208}; // NOLINT(bugprone-random-generator-seed): the same texts on every run
-    std::uniform_int_distribution<std::size_t> length_of(0, 14);
-    std::uniform_int_distribution<std::size_t> byte_of(0, alphabet.size() - 1);
+    std::vector<std::string> bytes;
+    for (const char c : std::string_view{"a1v.:/?#@[]%Ff &=-"}) {
+        bytes.emplace_back(1, c);
+    }
     std::size_t successes = 0;
-    for (int round = 0; round < 200'000; ++round) {
-        std::string text(length_of(random), ' ');
-        for (char& c : text) {
-            c = alphabet[byte_of(random)];
-        }
+    for (const std::string& text : uripp_test::random_texts(bytes, 14, 200'000)) {
         SCOPED_TRACE(text);
         const auto reference = parse_offsets(text);
         const auto as_uri = parse_offsets(text, grammar::uri);
@@ -505,7 +474,18 @@ TEST(detail_parser, generated_inputs_agree_across_grammars_and_round_trip) {
     EXPECT_GT(successes, 1000U);
 }
 
-// Component validation (design section 6)
+TEST(detail_parser, scheme_length_counts_the_scheme_bytes_the_text_starts_with) {
+    using uripp::detail::scheme_length;
+    EXPECT_EQ(scheme_length("http://h/"), 4U);
+    EXPECT_EQ(scheme_length("a+b-c.d9:x"), 8U);
+    EXPECT_EQ(scheme_length("abc"), 3U); // no ':' needed
+    EXPECT_EQ(scheme_length("ab_c:d"), 2U);
+    EXPECT_EQ(scheme_length("a%41:b"), 1U);
+    EXPECT_EQ(scheme_length("1a:b"), 0U);
+    EXPECT_EQ(scheme_length("+a:b"), 0U);
+    EXPECT_EQ(scheme_length(":a"), 0U);
+    EXPECT_EQ(scheme_length(""), 0U);
+}
 
 TEST(detail_parser, validate_scheme) {
     EXPECT_EQ(error_of(validate_component(component::scheme, "")), error::missing_scheme);
@@ -535,79 +515,6 @@ TEST(detail_parser, validate_authority) {
     EXPECT_EQ(check("[::1"), error::invalid_ip_literal);
     EXPECT_EQ(check("[::1/]"), error::invalid_ip_literal);
     EXPECT_EQ(check("h:x y@z"), error::invalid_character);
-}
-
-TEST(detail_parser, split_authority_gives_the_ranges_of_the_parts) {
-    using uripp::detail::authority_split;
-    using uripp::detail::split_authority;
-    using uripp::detail::text_range;
-    const auto range = [](std::size_t begin, std::size_t end) -> text_range {
-        return text_range{.begin = begin, .end = end};
-    };
-    const auto split = [](std::string_view value) -> authority_split {
-        const auto parts = split_authority(value);
-        EXPECT_TRUE(parts.has_value()) << value;
-        return parts.value_or(authority_split{});
-    };
-
-    const authority_split full = split("u:p@h:80");
-    EXPECT_EQ(full.user, range(0, 1));
-    EXPECT_EQ(full.password, range(2, 3));
-    EXPECT_EQ(full.host, range(4, 5));
-    EXPECT_EQ(full.port, range(6, 8));
-
-    const authority_split bare = split("h");
-    EXPECT_FALSE(bare.user.has_value());
-    EXPECT_FALSE(bare.password.has_value());
-    EXPECT_EQ(bare.host, range(0, 1));
-    EXPECT_FALSE(bare.port.has_value());
-
-    const authority_split empty_parts = split(":@:");
-    EXPECT_EQ(empty_parts.user, range(0, 0));
-    EXPECT_EQ(empty_parts.password, range(1, 1));
-    EXPECT_EQ(empty_parts.host, range(2, 2));
-    EXPECT_EQ(empty_parts.port, range(3, 3));
-
-    const authority_split ipv6 = split("u@[::1]:");
-    EXPECT_EQ(ipv6.user, range(0, 1));
-    EXPECT_FALSE(ipv6.password.has_value());
-    EXPECT_EQ(ipv6.host, range(2, 7));
-    EXPECT_EQ(ipv6.port, range(8, 8));
-
-    EXPECT_EQ(split("").host, range(0, 0));
-}
-
-TEST(detail_parser, split_authority_agrees_with_parsing) {
-    using uripp::detail::split_authority;
-    for (const std::string_view authority :
-        {"", "h", "u@h", "u:p@h", ":@", "h:", "h:8", "[::1]", "u:p:q@[v1.x]:1", "1.2.3.4:80", "%41@%42"}) {
-        const std::string text = "s://" + std::string{authority} + "/p";
-        const auto table = parse_offsets(text);
-        const auto parts = split_authority(authority);
-        ASSERT_TRUE(table.has_value() && parts.has_value()) << authority;
-        const auto shifted = [](const auto& range) -> std::optional<uripp::detail::text_range> {
-            return uripp::detail::text_range{.begin = range.begin + 4, .end = range.end + 4};
-        };
-        const auto expected = [&](component c) -> std::optional<uripp::detail::text_range> {
-            if (!table->has(c, text.size())) {
-                return std::nullopt;
-            }
-            return table->range(c, text.size());
-        };
-        SCOPED_TRACE(authority);
-        EXPECT_EQ(parts->user.and_then(shifted), expected(component::user));
-        EXPECT_EQ(parts->password.and_then(shifted), expected(component::password));
-        EXPECT_EQ(shifted(parts->host), expected(component::host));
-        EXPECT_EQ(parts->port.and_then(shifted), expected(component::port));
-    }
-}
-
-TEST(detail_parser, split_authority_fails_as_validation_does) {
-    using uripp::detail::split_authority;
-    for (const std::string_view value : {"h/x", "h?x", "u/v@h", "h:x", "[::1", "u@h@x", "[::1]x"}) {
-        EXPECT_EQ(error_of(split_authority(value)), error_of(validate_component(component::authority, value))) << value;
-        EXPECT_FALSE(split_authority(value).has_value()) << value;
-    }
 }
 
 TEST(detail_parser, validate_userinfo_user_and_password) {

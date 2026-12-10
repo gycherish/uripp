@@ -1,5 +1,3 @@
-// Must compile: the twin of compile_fail_uri_base_reference.cpp, with a uri_view parameter.
-
 #include "uripp/parse.hpp"
 #include "uripp/uri_base.hpp"
 #include "uripp/uri_view.hpp"

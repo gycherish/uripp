@@ -8,7 +8,6 @@
 
 namespace uripp::detail {
 
-/// An entry of the built-in scheme table.
 struct builtin_scheme_entry {
     /// The scheme, in lowercase.
     std::string_view name{};

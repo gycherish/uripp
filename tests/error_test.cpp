@@ -20,7 +20,6 @@ namespace {
 using uripp::error;
 using uripp_test::error_of;
 
-/// The 14 errors, in the order of the error table of the requirements.
 constexpr std::array all_errors{
     error::input_too_long,
     error::result_too_long,
@@ -47,7 +46,7 @@ TEST(error, max_length_is_two_to_the_thirty_first_minus_one) {
     EXPECT_GE(uripp::max_length, 8'000'000U);
 }
 
-TEST(error, errors_are_the_fourteen_of_the_table_in_order_from_one) {
+TEST(error, fourteen_errors_numbered_in_order_from_one) {
     static_assert(std::is_enum_v<error> && !std::is_convertible_v<error, int>);
     static_assert(std::is_same_v<std::underlying_type_t<error>, std::uint8_t>);
     static_assert(sizeof(error) == 1);
@@ -139,17 +138,22 @@ TEST(error, error_codes_of_errors_differ_from_each_other_and_from_no_error) {
     }
 }
 
-TEST(error, error_codes_compare_with_error_conditions_by_the_defaults) {
+TEST(error, the_default_error_condition_is_the_same_value_in_the_same_category) {
     for (const error e : all_errors) {
         SCOPED_TRACE(message_of(e));
         const std::error_code ec = e;
-        // The default condition is the same value in the same category.
         const std::error_condition condition = ec.default_error_condition();
         EXPECT_EQ(condition.value(), static_cast<int>(e));
         EXPECT_EQ(&condition.category(), &uripp::uri_error_category());
         EXPECT_EQ(ec, condition);
         EXPECT_EQ(ec, (std::error_condition{static_cast<int>(e), uripp::uri_error_category()}));
-        // No condition of another category matches, whatever its value.
+    }
+}
+
+TEST(error, no_error_condition_of_another_category_matches) {
+    for (const error e : all_errors) {
+        SCOPED_TRACE(message_of(e));
+        const std::error_code ec = e;
         EXPECT_NE(ec, (std::error_condition{static_cast<int>(e), std::generic_category()}));
         EXPECT_NE(ec, std::errc::invalid_argument);
         EXPECT_NE(ec, std::errc::value_too_large);

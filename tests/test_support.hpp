@@ -4,10 +4,14 @@
 #include "uripp/detail/access.hpp"
 #include "uripp/detail/offset_table.hpp"
 #include "uripp/detail/parser.hpp"
+#include "uripp/detail/path.hpp"
+#include "uripp/detail/text_range.hpp"
 #include "uripp/error.hpp"
 #include "uripp/ip_address.hpp"
+#include "uripp/parse.hpp"
 #include "uripp/types.hpp"
 #include "uripp/uri.hpp"
+#include "uripp/uri_view.hpp"
 
 #include <gtest/gtest.h>
 
@@ -15,18 +19,21 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <optional>
 #include <ostream>
+#include <random>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <type_traits>
 #include <utility>
+#include <vector>
+
+// A type compared in several test files gets its only PrintTo here: definitions in two files would break the ODR.
 
 namespace uripp {
-
-// GoogleTest prints a value of a uripp type through a PrintTo that argument-dependent lookup finds. A type compared in
-// the tests of several files gets its PrintTo here, so that every test file prints it the same way.
 
 inline auto PrintTo(error e, std::ostream* os) -> void { // NOLINT(readability-identifier-naming)
     *os << "error(" << static_cast<int>(e) << ": " << make_error_code(e).message() << ")";
@@ -63,6 +70,14 @@ inline auto PrintTo(const ipv6_address& address, std::ostream* os) -> void { // 
 
 } // namespace uripp
 
+namespace uripp::detail {
+
+inline auto PrintTo(const text_range& r, std::ostream* os) -> void { // NOLINT(readability-identifier-naming)
+    *os << "[" << r.begin << ", " << r.end << ")";
+}
+
+} // namespace uripp::detail
+
 namespace uripp_test {
 
 /// The error of a result, or nothing when it holds a value, so that one EXPECT_EQ checks both and prints either.
@@ -73,7 +88,6 @@ template <class T> auto error_of(const uripp::result<T>& r) -> std::optional<uri
     return r.error();
 }
 
-/// Every byte value 0 to 255, in order.
 inline auto all_bytes() -> std::string {
     std::string bytes(256, '\0');
     for (std::size_t i = 0; i < bytes.size(); ++i) {
@@ -82,7 +96,6 @@ inline auto all_bytes() -> std::string {
     return bytes;
 }
 
-/// The bytes of a set, in order.
 inline auto members(const uripp::charset& set) -> std::string {
     std::string result;
     for (const char c : all_bytes()) {
@@ -93,7 +106,6 @@ inline auto members(const uripp::charset& set) -> std::string {
     return result;
 }
 
-/// The same bytes as `chars`, in order and without repetition.
 inline auto sorted_set(std::string_view chars) -> std::string {
     std::string result;
     for (const char c : all_bytes()) {
@@ -110,7 +122,33 @@ inline constexpr std::string_view sub_delims = "!$&'()*+,;=";
 
 inline auto unreserved() -> std::string { return std::string{alpha} + std::string{digit} + "-._~"; }
 
-/// The IPv6 address of 8 groups.
+/// The bytes that no component allows. '%' is not among them: it starts a percent-encoding.
+inline auto never_allowed() -> std::string {
+    std::string bytes = "\"<>\\^`{|}";
+    for (int b = 0; b <= 0x20; ++b) {
+        bytes.push_back(static_cast<char>(b));
+    }
+    for (int b = 0x7F; b <= 0xFF; ++b) {
+        bytes.push_back(static_cast<char>(b));
+    }
+    return bytes;
+}
+
+inline auto forbidden_in_decoded_host() -> std::string {
+    std::string bytes = "/\\?#@:[]%";
+    for (int b = 0; b <= 0x20; ++b) {
+        bytes.push_back(static_cast<char>(b));
+    }
+    bytes.push_back('\x7F');
+    return bytes;
+}
+
+inline auto percent_encoded(char c, bool upper) -> std::string {
+    const std::string_view digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    const auto b = static_cast<unsigned char>(c);
+    return std::string{'%', digits[b / 16], digits[b % 16]};
+}
+
 inline auto from_groups(const std::array<std::uint16_t, 8>& groups) -> uripp::ipv6_address {
     std::array<std::uint8_t, 16> bytes{};
     for (std::size_t i = 0; i < groups.size(); ++i) {
@@ -120,11 +158,51 @@ inline auto from_groups(const std::array<std::uint16_t, 8>& groups) -> uripp::ip
     return uripp::ipv6_address{bytes};
 }
 
+/// Every text of 0 to `longest` bytes over `alphabet`, shorter ones first.
+inline auto all_texts(std::string_view alphabet, std::size_t longest) -> std::vector<std::string> {
+    std::vector<std::string> texts{""};
+    std::size_t begin = 0;
+    for (std::size_t length = 1; length <= longest; ++length) {
+        const std::size_t end = texts.size();
+        for (std::size_t i = begin; i < end; ++i) {
+            for (const char c : alphabet) {
+                texts.push_back(texts[i] + c);
+            }
+        }
+        begin = end;
+    }
+    return texts;
+}
+
+/// `count` texts of 1 to `max_tokens` tokens drawn at random.
+inline auto random_texts(const std::vector<std::string>& tokens, std::size_t max_tokens, std::size_t count)
+    -> std::vector<std::string> {
+    std::mt19937 engine{20261208}; // NOLINT(bugprone-random-generator-seed): the same texts on every run
+    std::uniform_int_distribution<std::size_t> token_count{1, max_tokens};
+    std::uniform_int_distribution<std::size_t> token{0, tokens.size() - 1};
+    std::vector<std::string> texts;
+    for (std::size_t i = 0; i < count; ++i) {
+        std::string text;
+        for (std::size_t n = token_count(engine); n > 0; --n) {
+            text += tokens[token(engine)];
+        }
+        texts.push_back(std::move(text));
+    }
+    return texts;
+}
+
 using uripp::detail::component;
 
-inline constexpr std::array<component, 10> all_components{component::scheme, component::authority, component::userinfo,
-    component::user, component::password, component::host, component::port, component::path, component::query,
-    component::fragment};
+inline constexpr std::array<component, uripp::detail::component_count> all_components{component::scheme,
+    component::authority, component::userinfo, component::user, component::password, component::host, component::port,
+    component::path, component::query, component::fragment};
+
+/// The offset table of text that must parse; the empty table when it does not.
+inline auto parsed_offsets(std::string_view text) -> uripp::detail::offset_table {
+    const uripp::result<uripp::detail::offset_table> table = uripp::detail::parse_offsets(text);
+    EXPECT_TRUE(table.has_value()) << text << ": " << ::testing::PrintToString(error_of(table));
+    return table.value_or(uripp::detail::offset_table{});
+}
 
 /// The ends e1 to e7 of the parts P1 to P7 of an offset table, recovered from the ranges of the components.
 inline auto ends_of(const uripp::detail::offset_table& table, std::size_t size) -> std::array<std::size_t, 7> {
@@ -140,14 +218,17 @@ inline auto ends_of(const uripp::detail::offset_table& table, std::size_t size) 
     };
 }
 
-/// The calls to the global operator new so far, and those of them for 32 bytes or more. The replacement that counts
-/// them is in allocation_count_test.cpp. MSVC's debug standard library allocates a proxy of a few bytes for each
-/// container it constructs; the texts of the tests that count are longer than 31 bytes, so the large allocations are
-/// the text buffers alone, with every standard library.
+/// The four facts of a path head as "esdc", with '-' for each that does not hold.
+inline auto head_facts(const uripp::detail::path_head& head) -> std::string {
+    return std::string{head.empty ? "e" : "-"} + (head.starts_with_slash ? "s" : "-") +
+        (head.starts_with_double_slash ? "d" : "-") + (head.colon_in_first_segment ? "c" : "-");
+}
+
+/// Calls to the global operator new (replaced in allocation_count_test.cpp), and those of 32 bytes or more: MSVC's
+/// debug library allocates a small proxy per container, so only the large ones are text buffers.
 auto allocation_count() noexcept -> std::size_t;
 auto large_allocation_count() noexcept -> std::size_t;
 
-/// The allocations since it was constructed.
 class allocations_since {
 public:
     allocations_since() noexcept : m_all{allocation_count()}, m_large{large_allocation_count()} {}
@@ -157,9 +238,20 @@ public:
     [[nodiscard]] auto large() const noexcept -> std::size_t { return large_allocation_count() - m_large; }
 
 private:
-    std::size_t m_all;
-    std::size_t m_large;
+    std::size_t m_all{};
+    std::size_t m_large{};
 };
+
+/// The view of text that must parse; the empty view when it does not.
+inline auto view_of(std::string_view text) -> uripp::uri_view {
+    const uripp::result<uripp::uri_view> view = uripp::parse(text);
+    EXPECT_TRUE(view.has_value()) << text << ": " << ::testing::PrintToString(error_of(view));
+    return view.value_or(uripp::uri_view{});
+}
+
+using port_result = uripp::result<std::optional<std::uint16_t>>;
+
+inline auto port_value(std::uint16_t value) -> port_result { return std::optional<std::uint16_t>{value}; }
 
 /// Whether the offset table of a URI value is the one its text parses to: the invariant of a value.
 inline auto consistent(const uripp::uri& value) -> bool {
@@ -189,13 +281,57 @@ inline auto spare(std::string_view text) -> uripp::uri {
     return value;
 }
 
-/// The error of the result of a change, or nothing, also when the change gives no result.
-template <class Result> auto error_of_change(const Result& r) -> std::optional<uripp::error> {
-    if constexpr (requires { r.error(); }) {
-        return r ? std::nullopt : std::optional<uripp::error>{r.error()};
-    } else {
-        return std::nullopt;
+/// What a change of a URI value leaves: the text, the error, the index of the element that a returned iterator points
+/// to (the size for end()), and a returned count.
+struct outcome {
+    std::string text{};
+    std::optional<uripp::error> failed{};
+    std::optional<std::size_t> at{};
+    std::optional<std::size_t> count{};
+
+    friend auto operator==(const outcome& a, const outcome& b) -> bool = default;
+
+    friend auto operator<<(std::ostream& os, const outcome& o) -> std::ostream& {
+        os << '"' << o.text << '"';
+        if (o.failed) {
+            os << ' ';
+            uripp::PrintTo(*o.failed, &os);
+        }
+        if (o.at) {
+            os << " at " << *o.at;
+        }
+        if (o.count) {
+            os << " count " << *o.count;
+        }
+        return os;
     }
+};
+
+inline auto ok(std::string text) -> outcome { return outcome{.text = std::move(text)}; }
+
+inline auto ok_at(std::string text, std::size_t index) -> outcome {
+    return outcome{.text = std::move(text), .at = index};
+}
+
+inline auto erased(std::string text, std::size_t count) -> outcome {
+    return outcome{.text = std::move(text), .count = count};
+}
+
+inline auto rejected(std::string text, uripp::error e) -> outcome {
+    return outcome{.text = std::move(text), .failed = e};
+}
+
+/// The position of `it` in `range`; the size of the range when `it` is not in it, rather than a walk past its end.
+template <class Range, class Iterator> auto index_of(const Range& range, const Iterator& it) -> std::size_t {
+    std::size_t i = 0;
+    for (auto x = range.begin(); x != it && x != range.end(); ++x) {
+        ++i;
+    }
+    return i;
+}
+
+template <class Range> auto nth(const Range& range, std::size_t i) -> std::ranges::iterator_t<const Range> {
+    return std::next(range.begin(), static_cast<std::ranges::range_difference_t<const Range>>(i));
 }
 
 /// Runs `change` on `value`, and gives its error, or nothing. The value must keep its invariant, and stay unchanged
@@ -206,7 +342,7 @@ template <class Change> auto run_change(uripp::uri& value, const Change& change)
     if constexpr (std::is_void_v<std::invoke_result_t<const Change&, uripp::uri&>>) {
         change(value);
     } else {
-        failed = error_of_change(change(value));
+        failed = error_of(change(value));
     }
     EXPECT_TRUE(consistent(value)) << value.text();
     if (failed) {
@@ -215,27 +351,66 @@ template <class Change> auto run_change(uripp::uri& value, const Change& change)
     return failed;
 }
 
-/// Runs `change` on the value of `text` twice, without and with capacity to spare, so that it writes once into a new
-/// buffer and once in place, and both must end alike. The text it leaves, or "error" when it fails.
-template <class Change> auto after(std::string_view text, const Change& change) -> std::string {
-    uripp::uri a = tight(text);
-    uripp::uri b = spare(text);
-    const std::optional<uripp::error> failed_a = run_change(a, change);
-    const std::optional<uripp::error> failed_b = run_change(b, change);
-    EXPECT_EQ(failed_a, failed_b) << text;
-    EXPECT_EQ(a.text(), b.text()) << text;
-    return failed_b ? std::string{"error"} : std::string{b.text()};
+/// Runs `change(value, o)` by run_change on the value of `text` twice, without and with capacity to spare, so that it
+/// writes once into a new buffer and once in place, and both runs must end alike. `change` may record in the outcome
+/// `o` what it returns besides an error.
+template <class Change> auto change_twice(std::string_view text, const Change& change) -> outcome {
+    const auto run = [&change](uripp::uri value) -> outcome {
+        outcome o;
+        o.failed = run_change(value, [&change, &o](uripp::uri& v) -> decltype(auto) { return change(v, o); });
+        o.text = value.text();
+        return o;
+    };
+    const outcome a = run(tight(text));
+    const outcome b = run(spare(text));
+    EXPECT_EQ(a, b) << text;
+    return b;
 }
 
-/// As after, for a change that must fail: its error.
+/// The text that `change` leaves, run by change_twice, or "error" when it fails.
+template <class Change> auto after(std::string_view text, const Change& change) -> std::string {
+    const outcome o =
+        change_twice(text, [&change](uripp::uri& value, outcome&) -> decltype(auto) { return change(value); });
+    return o.failed ? std::string{"error"} : o.text;
+}
+
+/// The error of `change`, which must fail, run by change_twice.
 template <class Change> auto failure(std::string_view text, const Change& change) -> std::optional<uripp::error> {
-    uripp::uri a = tight(text);
-    uripp::uri b = spare(text);
-    const std::optional<uripp::error> failed_a = run_change(a, change);
-    const std::optional<uripp::error> failed_b = run_change(b, change);
-    EXPECT_EQ(failed_a, failed_b) << text;
-    EXPECT_TRUE(failed_b.has_value()) << text << " gave " << b.text();
-    return failed_b;
+    const outcome o =
+        change_twice(text, [&change](uripp::uri& value, outcome&) -> decltype(auto) { return change(value); });
+    EXPECT_TRUE(o.failed.has_value()) << text << " gave " << o.text;
+    return o.failed;
+}
+
+/// Runs `edit` on the proxy that `proxy_of` gives for the value of `text`, by change_twice, and records the iterator
+/// or the count it returns.
+template <class ProxyOf, class Edit>
+auto edited(std::string_view text, const ProxyOf& proxy_of, const Edit& edit) -> outcome {
+    return change_twice(
+        text, [&proxy_of, &edit](uripp::uri& value, [[maybe_unused]] outcome& o) -> uripp::result<void> {
+            auto proxy = proxy_of(value);
+            using iterator = std::ranges::iterator_t<decltype(proxy)>;
+            using edit_result = std::invoke_result_t<const Edit&, decltype(proxy)&>;
+            if constexpr (std::is_same_v<edit_result, iterator>) {
+                o.at = index_of(proxy, edit(proxy));
+                return {};
+            } else if constexpr (std::is_same_v<edit_result, uripp::result<iterator>>) {
+                const uripp::result<iterator> r = edit(proxy);
+                if (!r) {
+                    return std::unexpected{r.error()};
+                }
+                o.at = index_of(proxy, *r);
+                return {};
+            } else if constexpr (std::is_same_v<edit_result, uripp::result<void>>) {
+                return edit(proxy);
+            } else if constexpr (std::is_same_v<edit_result, std::size_t>) {
+                o.count = edit(proxy);
+                return {};
+            } else {
+                edit(proxy);
+                return {};
+            }
+        });
 }
 
 } // namespace uripp_test

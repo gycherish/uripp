@@ -19,19 +19,25 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     const std::string form = uripp::encode("rock & roll +1", uripp::param_chars, {.space_as_plus = true});
     std::cout << std::format("form value:   {}\n", form);
 
-    // Character sets combine with | and -, also in constant expressions.
-    const uripp::charset keep = uripp::unreserved_chars | uripp::charset{"/"};
+    // Character sets combine with |, also in constant expressions.
+    constexpr uripp::charset keep = uripp::unreserved_chars | uripp::charset{"/"};
     std::cout << std::format("custom set:   {}\n", uripp::encode("dir/file name.txt", keep));
 
     // Decoding decodes each "%XX" once; '+' stays '+' unless the options say otherwise.
     for (const std::string_view text : {"a%2Fb+c", "%2541"}) {
-        if (const auto plain = uripp::decode(text)) {
-            std::cout << std::format("decode {:<8} -> {}\n", text, *plain);
+        const uripp::result<std::string> plain = uripp::decode(text);
+        if (!plain) {
+            std::cout << std::format("unexpected error: {}\n", make_error_code(plain.error()).message());
+            return 1;
         }
+        std::cout << std::format("decode {:<8} -> {}\n", text, *plain);
     }
-    if (const auto spaced = uripp::decode("a%2Fb+c", {.plus_as_space = true})) {
-        std::cout << std::format("decode {:<8} -> {} (plus as space)\n", "a%2Fb+c", *spaced);
+    const uripp::result<std::string> spaced = uripp::decode("a%2Fb+c", {.plus_as_space = true});
+    if (!spaced) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(spaced.error()).message());
+        return 1;
     }
+    std::cout << std::format("decode {:<8} -> {} (plus as space)\n", "a%2Fb+c", *spaced);
     const uripp::result<std::string> invalid = uripp::decode("100%");
     if (!invalid) {
         std::cout << std::format("decode 100%: {}\n", make_error_code(invalid.error()).message());

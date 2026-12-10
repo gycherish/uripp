@@ -1,6 +1,7 @@
 #include "test_support.hpp"
 #include "uripp/detail/offset_table.hpp"
 #include "uripp/detail/parser.hpp"
+#include "uripp/detail/text_range.hpp"
 #include "uripp/error.hpp"
 #include "uripp/types.hpp"
 
@@ -11,16 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <ostream>
 #include <string_view>
-
-namespace uripp::detail {
-
-inline auto PrintTo(const text_range& r, std::ostream* os) -> void { // NOLINT(readability-identifier-naming)
-    *os << "[" << r.begin << ", " << r.end << ")";
-}
-
-} // namespace uripp::detail
 
 namespace {
 
@@ -33,19 +25,18 @@ using uripp::detail::text_range;
 using uripp_test::all_components;
 using uripp_test::ends_of;
 using uripp_test::error_of;
+using uripp_test::parsed_offsets;
 
-TEST(detail_offset_table, offset_table_ends_match_the_design_examples) {
+TEST(detail_offset_table, ends_match_examples) {
     const auto ends = [](std::string_view text) -> std::array<std::size_t, 7> {
-        const auto table = parse_offsets(text);
-        EXPECT_TRUE(table.has_value()) << text;
-        return table ? ends_of(*table, text.size()) : std::array<std::size_t, 7>{};
+        return ends_of(parsed_offsets(text), text.size());
     };
     EXPECT_EQ(ends("http://u:p@h:80/a?q#f"), (std::array<std::size_t, 7>{5, 8, 11, 12, 15, 17, 19}));
     EXPECT_EQ(ends("qemu:///system"), (std::array<std::size_t, 7>{5, 7, 7, 7, 7, 14, 14}));
     EXPECT_EQ(ends("mailto:a@example.org"), (std::array<std::size_t, 7>{7, 7, 7, 7, 7, 20, 20}));
 }
 
-TEST(detail_offset_table, offset_table_is_32_bytes_and_defaults_to_the_empty_text) {
+TEST(detail_offset_table, is_32_bytes_and_defaults_to_the_empty_text) {
     static_assert(sizeof(offset_table) == 32);
     const offset_table empty;
     EXPECT_EQ(parse_offsets(""), empty);
@@ -56,7 +47,7 @@ TEST(detail_offset_table, offset_table_is_32_bytes_and_defaults_to_the_empty_tex
     }
 }
 
-TEST(detail_offset_table, offset_tables_compare_equal_when_every_field_is_equal) {
+TEST(detail_offset_table, compare_equal_when_every_field_is_equal) {
     EXPECT_EQ(parse_offsets("http://h/a"), parse_offsets("http://h/b"));
     EXPECT_NE(parse_offsets("http://h/a"), parse_offsets("http://h/ab"));
     EXPECT_NE(parse_offsets("http://1.2.3.4/"), parse_offsets("http://1.2.3.x/"));

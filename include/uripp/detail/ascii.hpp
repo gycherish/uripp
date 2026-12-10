@@ -5,12 +5,10 @@
 
 namespace uripp::detail {
 
-/// Any byte other than an ASCII uppercase letter stays as it is.
 constexpr auto ascii_to_lower(char c) noexcept -> char {
     return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
 }
 
-/// Any byte other than an ASCII lowercase letter stays as it is.
 constexpr auto ascii_to_upper(char c) noexcept -> char {
     return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
 }
@@ -42,8 +40,12 @@ constexpr auto hex_value(char c) noexcept -> int {
 }
 
 inline constexpr std::string_view upper_hex_digits = "0123456789ABCDEF";
+inline constexpr std::string_view lower_hex_digits = "0123456789abcdef";
 
-/// The uppercase hexadecimal digit of a value 0 to 15.
+/// Only the low four bits of `value` count.
 constexpr auto hex_upper(unsigned int value) noexcept -> char { return upper_hex_digits[value & 0xFU]; }
+
+/// Only the low four bits of `value` count.
+constexpr auto hex_lower(unsigned int value) noexcept -> char { return lower_hex_digits[value & 0xFU]; }
 
 } // namespace uripp::detail

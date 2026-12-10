@@ -25,7 +25,6 @@ namespace {
 using uripp::charset;
 using uripp::error;
 
-/// Reports a failed check at run time; in constant evaluation, calling it is the error.
 auto check_failed(const char* expression) -> void { ADD_FAILURE() << "check failed: " << expression; }
 
 #define CHECK(...)                                                                                                     \
@@ -39,8 +38,6 @@ auto check_failed(const char* expression) -> void { ADD_FAILURE() << "check fail
 template <class T> constexpr auto fails_with(const uripp::result<T>& r, error e) -> bool {
     return !r && r.error() == e;
 }
-
-// error-reporting
 
 constexpr auto check_error_reporting() -> bool {
     CHECK(uripp::max_length == 2'147'483'647);
@@ -58,8 +55,6 @@ constexpr auto check_error_reporting() -> bool {
 static_assert(check_error_reporting());
 
 TEST(constexpr_test, error_reporting) { EXPECT_TRUE(check_error_reporting()); }
-
-// percent-encoding: charsets
 
 constexpr auto check_charsets() -> bool {
     constexpr charset empty;
@@ -100,8 +95,6 @@ static_assert(check_charsets());
 
 TEST(constexpr_test, charsets) { EXPECT_TRUE(check_charsets()); }
 
-// percent-encoding: validation and decoding without allocation
-
 constexpr auto check_validation() -> bool {
     CHECK(uripp::validate("a%2Fb", uripp::path_chars).has_value());
     CHECK(uripp::validate("", charset{}).has_value());
@@ -138,8 +131,6 @@ static_assert(check_validation());
 
 TEST(constexpr_test, validation_and_decoding) { EXPECT_TRUE(check_validation()); }
 
-// percent-encoding: ASCII and hexadecimal tools
-
 constexpr auto check_ascii_and_hex() -> bool {
     using namespace uripp::detail;
     CHECK(ascii_to_lower('A') == 'a' && ascii_to_lower('z') == 'z' && ascii_to_lower('@') == '@');
@@ -156,8 +147,6 @@ constexpr auto check_ascii_and_hex() -> bool {
 static_assert(check_ascii_and_hex());
 
 TEST(constexpr_test, ascii_and_hex) { EXPECT_TRUE(check_ascii_and_hex()); }
-
-// ip-address-conversion: address types
 
 constexpr auto check_address_types() -> bool {
     using uripp::ipv4_address;
@@ -180,8 +169,6 @@ constexpr auto check_address_types() -> bool {
 static_assert(check_address_types());
 
 TEST(constexpr_test, address_types) { EXPECT_TRUE(check_address_types()); }
-
-// ip-address-conversion: parsing
 
 constexpr auto check_ip_parsing() -> bool {
     using namespace uripp::detail;
@@ -212,8 +199,6 @@ constexpr auto check_ip_parsing() -> bool {
 static_assert(check_ip_parsing());
 
 TEST(constexpr_test, ip_parsing) { EXPECT_TRUE(check_ip_parsing()); }
-
-// syntax-parsing: parsing and the offset table
 
 using uripp::grammar;
 using uripp::host_kind;
@@ -278,8 +263,6 @@ static_assert(check_parsing());
 
 TEST(constexpr_test, parsing) { EXPECT_TRUE(check_parsing()); }
 
-// syntax-parsing: component validation and the legality prefix
-
 constexpr auto check_component_validation() -> bool {
     using uripp::detail::legality_prefix;
     using uripp::detail::validate_component;
@@ -303,8 +286,6 @@ constexpr auto check_component_validation() -> bool {
 static_assert(check_component_validation());
 
 TEST(constexpr_test, component_validation) { EXPECT_TRUE(check_component_validation()); }
-
-// syntax-parsing: segments and parameters
 
 constexpr auto check_segments_and_params() -> bool {
     constexpr std::string_view text = "http://h/a/b%2F//c?a=1&b&a=3&A=4#f";
@@ -342,7 +323,7 @@ static_assert(check_segments_and_params());
 
 TEST(constexpr_test, segments_and_params) { EXPECT_TRUE(check_segments_and_params()); }
 
-// syntax-parsing: 20 000-byte input within the default step limits (CONST-4)
+// 20 000-byte inputs within the default step limits
 
 constexpr std::size_t long_length = 20'000;
 
@@ -392,6 +373,7 @@ constexpr auto long_port = make_text<long_length>("http://h:", "1", "");
 constexpr auto long_query = make_text<long_length>("http://h/?", "a=b&", "");
 constexpr auto long_fragment = make_text<long_length>("http://h/#", "f", "");
 
+// One static_assert per input: the step limit applies to each constant evaluation.
 static_assert(parses_long(long_path, component::path, long_length - 8));
 static_assert(parses_long(long_encoded_path, component::path, long_length - 8));
 static_assert(parses_long(long_relative_path, component::path, long_length));
@@ -415,8 +397,6 @@ TEST(constexpr_test, long_inputs) {
     EXPECT_TRUE(parses_long(long_query, component::query, long_length - 10));
     EXPECT_TRUE(parses_long(long_fragment, component::fragment, long_length - 10));
 }
-
-// uri-reading: parsing into a view
 
 using uripp::reference_kind;
 using uripp::uri_view;
@@ -444,8 +424,6 @@ constexpr auto check_uri_view_parsing() -> bool {
 static_assert(check_uri_view_parsing());
 
 TEST(constexpr_test, uri_view_parsing) { EXPECT_TRUE(check_uri_view_parsing()); }
-
-// uri-reading: components, reference kinds, equality and order
 
 constexpr auto check_uri_view_components() -> bool {
     constexpr auto view = uripp::parse("https://user:pw@example.com:8443/a/b?x=1#top");
@@ -487,14 +465,10 @@ static_assert(check_uri_view_components());
 
 TEST(constexpr_test, uri_view_components) { EXPECT_TRUE(check_uri_view_components()); }
 
-// uri-reading: ports and the built-in scheme table
-
 using port = std::optional<std::uint16_t>;
 
-/// Whether a port result holds the number, or the lack of one, `expected`.
 constexpr auto port_is(const uripp::result<port>& r, port expected) -> bool { return r.has_value() && *r == expected; }
 
-/// Whether the scheme is built in with this empty_path_as_slash.
 constexpr auto slash_is(const std::optional<uripp::scheme_info>& info, bool expected) -> bool {
     return info.has_value() && info->empty_path_as_slash == expected;
 }
@@ -523,8 +497,6 @@ constexpr auto check_uri_view_ports() -> bool {
 static_assert(check_uri_view_ports());
 
 TEST(constexpr_test, uri_view_ports) { EXPECT_TRUE(check_uri_view_ports()); }
-
-// uri-reading: hosts
 
 constexpr auto check_uri_view_hosts() -> bool {
     constexpr auto ipv4 = uripp::parse("http://192.0.2.1/");
@@ -556,8 +528,6 @@ static_assert(check_uri_view_hosts());
 
 TEST(constexpr_test, uri_view_hosts) { EXPECT_TRUE(check_uri_view_hosts()); }
 
-// uri-reading: segments and parameters
-
 constexpr auto check_uri_view_segments_and_params() -> bool {
     constexpr auto view = uripp::parse("http://h/a/b%2F//c?a=1&b&a=3#f");
     CHECK(view->segments().size() == 4);
@@ -572,8 +542,6 @@ constexpr auto check_uri_view_segments_and_params() -> bool {
 static_assert(check_uri_view_segments_and_params());
 
 TEST(constexpr_test, uri_view_segments_and_params) { EXPECT_TRUE(check_uri_view_segments_and_params()); }
-
-// uri-reading: URI literals
 
 constexpr auto check_uri_literals() -> bool {
     constexpr uri_view absolute = "http://example.com:8080/a?b#c"_uri;
@@ -592,7 +560,7 @@ static_assert(check_uri_literals());
 
 TEST(constexpr_test, uri_literals) { EXPECT_TRUE(check_uri_literals()); }
 
-// uri-reading: 20 000-byte URI literals within the default step limits (CONST-4)
+// 20 000-byte URI literals within the default step limits
 
 // Each literal is exactly 20 000 bytes: a head and a tail of 20 bytes together, around 999 copies of a 20-byte unit.
 // The macros only repeat a string literal, so that adjacent literals concatenate; parentheses around the argument

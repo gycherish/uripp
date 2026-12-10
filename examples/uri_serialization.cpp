@@ -29,9 +29,13 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     // For logs, the display text drops the password and the ':' before it.
     std::cout << "display text: " << uri->display_text() << '\n';
 
-    // Parsing the text again gives the same components.
     const auto again = uripp::parse(uri->text());
-    if (!again || *again != *uri || again->host() != uri->host()) {
+    if (!again) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(again.error()).message());
+        return 1;
+    }
+    if (*again != *uri || again->host() != uri->host()) {
+        std::cout << std::format("unexpected text: {}\n", *again);
         return 1;
     }
     std::cout << "the text parses back into the same URI\n";

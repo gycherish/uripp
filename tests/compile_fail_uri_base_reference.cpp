@@ -1,6 +1,4 @@
-// Must not compile: an accessor called through a uri_base reference has no text to read, and the static_assert in
-// uri_base says to call it through uri_view. Its twin compile_pass_uri_base_reference.cpp differs only in the type of
-// the parameter, and must compile.
+// Through a uri_base reference an accessor has no text to read: a static_assert in uri_base says so.
 
 #include "uripp/parse.hpp"
 #include "uripp/uri_base.hpp"

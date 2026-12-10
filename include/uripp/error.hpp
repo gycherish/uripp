@@ -3,10 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <string>
 #include <system_error>
 #include <type_traits>
-#include <utility>
 
 namespace uripp {
 
@@ -27,7 +25,6 @@ enum class error : std::uint8_t {
     input_too_long = 1,
     /// The result of an operation would be longer than max_length.
     result_too_long,
-    /// A byte that is not allowed where it appears.
     invalid_character,
     /// A '%' not followed by two hexadecimal digits.
     invalid_percent_encoding,
@@ -56,57 +53,9 @@ enum class error : std::uint8_t {
 template <class T> using result = std::expected<T, error>;
 
 /// The category of the std::error_code of an error: its name() is "uripp", and its message() the English description
-/// of the error. It is one object in each program or shared library that includes uripp, so on Windows two DLLs have
-/// two.
-inline auto uri_error_category() noexcept -> const std::error_category& {
-    // A local class keeps the category type out of every namespace.
-    class category final : public std::error_category {
-    public:
-        [[nodiscard]] auto name() const noexcept -> const char* override { return "uripp"; }
-
-        /// The description of the error whose value is `value`; "unknown error" for a value that is no error.
-        [[nodiscard]] auto message(int value) const -> std::string override {
-            // Any int can come here. One outside the underlying type would wrap around onto an error.
-            if (!std::in_range<std::underlying_type_t<uripp::error>>(value)) {
-                return "unknown error";
-            }
-            // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange): a value that is no error is expected here
-            switch (static_cast<uripp::error>(value)) {
-            case uripp::error::input_too_long:
-                return "the input is longer than the maximum input length";
-            case uripp::error::result_too_long:
-                return "the result is longer than the maximum length";
-            case uripp::error::invalid_character:
-                return "a character is not allowed where it appears";
-            case uripp::error::invalid_percent_encoding:
-                return "'%' is not followed by two hexadecimal digits";
-            case uripp::error::missing_scheme:
-                return "the URI has no scheme";
-            case uripp::error::scheme_not_allowed:
-                return "a relative reference cannot have a scheme";
-            case uripp::error::fragment_not_allowed:
-                return "an absolute URI cannot have a fragment";
-            case uripp::error::invalid_ip_literal:
-                return "the IP literal is not a valid IPv6 address or IPvFuture, or lacks ']'";
-            case uripp::error::invalid_port:
-                return "the port contains a character other than a digit";
-            case uripp::error::colon_in_first_segment:
-                return "the first segment of a relative path contains ':'";
-            case uripp::error::port_out_of_range:
-                return "the port number is greater than 65535";
-            case uripp::error::delimiter_in_decoded_host:
-                return "the decoded host name contains a delimiter or a control character";
-            case uripp::error::too_many_params:
-                return "the query has more parameters than the limit";
-            case uripp::error::base_not_uri:
-                return "the base of reference resolution has no scheme";
-            }
-            return "unknown error";
-        }
-    };
-    static const category instance{};
-    return instance;
-}
+/// of the error, or "unknown error" for a value that is no error. It is one object in each program or shared library
+/// that includes uripp, so on Windows two DLLs have two.
+auto uri_error_category() noexcept -> const std::error_category&;
 
 /// The std::error_code of an error, in uri_error_category(); never 0, so it always tests true.
 inline auto make_error_code(error e) noexcept -> std::error_code {
@@ -115,5 +64,6 @@ inline auto make_error_code(error e) noexcept -> std::error_code {
 
 } // namespace uripp
 
-/// Lets an error convert to std::error_code.
 template <> struct std::is_error_code_enum<uripp::error> : std::true_type {};
+
+#include "uripp/impl/error.ipp"

@@ -14,8 +14,7 @@ namespace {
 
 using uripp::detail::component;
 using uripp::detail::parse_offsets;
-
-// Path transformations (design section 7)
+using uripp_test::head_facts;
 
 TEST(detail_path, legality_prefix_table) {
     using uripp::detail::legality_prefix;
@@ -68,54 +67,39 @@ TEST(detail_path, legality_prefix_keeps_the_boundaries_of_assembled_text) {
 }
 
 TEST(detail_path, path_head_of_finds_the_four_facts) {
-    using uripp::detail::path_head;
     using uripp::detail::path_head_of;
-    const auto facts = [](const path_head& head) -> std::string {
-        return std::string{head.empty ? "e" : "-"} + (head.starts_with_slash ? "s" : "-") +
-            (head.starts_with_double_slash ? "d" : "-") + (head.colon_in_first_segment ? "c" : "-");
-    };
-    EXPECT_EQ(facts(path_head_of("")), "e---");
-    EXPECT_EQ(facts(path_head_of("a")), "----");
-    EXPECT_EQ(facts(path_head_of("/")), "-s--");
-    EXPECT_EQ(facts(path_head_of("//")), "-sd-");
-    EXPECT_EQ(facts(path_head_of("/a:b")), "-s--");
-    EXPECT_EQ(facts(path_head_of("a:b")), "---c");
-    EXPECT_EQ(facts(path_head_of("ab:")), "---c");
-    EXPECT_EQ(facts(path_head_of("a/b:c")), "----");
-    EXPECT_EQ(facts(path_head_of(":")), "---c");
+    EXPECT_EQ(head_facts(path_head_of("")), "e---");
+    EXPECT_EQ(head_facts(path_head_of("a")), "----");
+    EXPECT_EQ(head_facts(path_head_of("/")), "-s--");
+    EXPECT_EQ(head_facts(path_head_of("//")), "-sd-");
+    EXPECT_EQ(head_facts(path_head_of("/a:b")), "-s--");
+    EXPECT_EQ(head_facts(path_head_of("a:b")), "---c");
+    EXPECT_EQ(head_facts(path_head_of("ab:")), "---c");
+    EXPECT_EQ(head_facts(path_head_of("a/b:c")), "----");
+    EXPECT_EQ(head_facts(path_head_of(":")), "---c");
 }
 
 TEST(detail_path, path_head_scanner_gives_the_head_of_bytes_given_one_at_a_time) {
     using uripp::detail::path_head_of;
     using uripp::detail::path_head_scanner;
-    const std::string alphabet = "/:a";
-    // Every path of up to 5 bytes from the alphabet.
-    std::vector<std::string> paths{""};
-    for (std::size_t i = 0; i < paths.size() && paths[i].size() < 5; ++i) {
-        for (const char c : alphabet) {
-            paths.push_back(paths[i] + c);
-        }
-    }
-    for (const std::string& path : paths) {
-        path_head_scanner scanner;
+    for (const std::string& path : uripp_test::all_texts("/:a", 5)) {
+        path_head_scanner by_byte;
         for (const char c : path) {
-            if (scanner.done()) {
+            if (by_byte.done()) {
                 break;
             }
-            scanner.add(c);
+            by_byte.add(c);
         }
-        const auto a = scanner.head();
-        const auto b = path_head_of(path);
-        EXPECT_TRUE(a.empty == b.empty && a.starts_with_slash == b.starts_with_slash &&
-            a.starts_with_double_slash == b.starts_with_double_slash &&
-            a.colon_in_first_segment == b.colon_in_first_segment)
-            << path;
-        // The facts by their definitions.
+        path_head_scanner by_text;
+        by_text.add(path);
+        const auto head = path_head_of(path);
+        EXPECT_EQ(head_facts(by_byte.head()), head_facts(head)) << path;
+        EXPECT_EQ(head_facts(by_text.head()), head_facts(head)) << path;
         const std::string_view first_segment = std::string_view{path}.substr(0, path.find('/'));
-        EXPECT_EQ(b.empty, path.empty()) << path;
-        EXPECT_EQ(b.starts_with_slash, path.starts_with('/')) << path;
-        EXPECT_EQ(b.starts_with_double_slash, path.starts_with("//")) << path;
-        EXPECT_EQ(b.colon_in_first_segment, first_segment.contains(':')) << path;
+        EXPECT_EQ(head.empty, path.empty()) << path;
+        EXPECT_EQ(head.starts_with_slash, path.starts_with('/')) << path;
+        EXPECT_EQ(head.starts_with_double_slash, path.starts_with("//")) << path;
+        EXPECT_EQ(head.colon_in_first_segment, first_segment.contains(':')) << path;
     }
 }
 
@@ -226,21 +210,8 @@ auto reference_remove_dot_segments(std::string_view path) -> std::string {
 }
 
 TEST(detail_path, remove_dot_segments_matches_rfc_3986_on_every_short_path) {
-    constexpr std::string_view alphabet = "./a";
-    std::vector<std::string> paths{""};
-    for (std::size_t length = 1; length <= 9; ++length) {
-        std::vector<std::string> longer;
-        for (const std::string& path : paths) {
-            if (path.size() + 1 == length) {
-                for (const char c : alphabet) {
-                    longer.push_back(path + c);
-                }
-            }
-        }
-        for (const std::string& path : longer) {
-            ASSERT_EQ(uripp::detail::remove_dot_segments(path), reference_remove_dot_segments(path)) << path;
-        }
-        paths.insert(paths.end(), longer.begin(), longer.end());
+    for (const std::string& path : uripp_test::all_texts("./a", 9)) {
+        ASSERT_EQ(uripp::detail::remove_dot_segments(path), reference_remove_dot_segments(path)) << path;
     }
 }
 

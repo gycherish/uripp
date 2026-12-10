@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -24,8 +23,10 @@ using uripp::ipv6_address;
 using uripp::detail::parse_ipv4;
 using uripp::detail::parse_ipv6;
 using uripp::detail::parse_ipvfuture;
+using uripp_test::all_texts;
 using uripp_test::error_of;
 using uripp_test::from_groups;
+using uripp_test::random_texts;
 
 using bytes4 = std::array<std::uint8_t, 4>;
 
@@ -59,7 +60,6 @@ auto either(std::vector<pattern> options) -> pattern {
     return {.type = pattern::kind::either, .parts = std::move(options)};
 }
 
-/// From `min` to `max` matches of `p` in a row.
 auto repeat(const pattern& p, std::size_t min, std::size_t max) -> pattern {
     return {.type = pattern::kind::repeat, .parts = {p}, .min = min, .max = max};
 }
@@ -173,37 +173,24 @@ auto check_ipv6_against_reference(std::string_view text) -> void {
     EXPECT_EQ(parsed.error(), error::invalid_ip_literal) << text;
 }
 
-/// Every text of length 0 to `max_length` over `alphabet`.
-auto all_texts(std::string_view alphabet, std::size_t max_length) -> std::vector<std::string> {
-    std::vector<std::string> texts{""};
-    std::size_t begin = 0;
-    for (std::size_t length = 1; length <= max_length; ++length) {
-        const std::size_t end = texts.size();
-        for (std::size_t i = begin; i < end; ++i) {
-            for (const char c : alphabet) {
-                texts.push_back(texts[i] + c);
-            }
+TEST(detail_ip_parse, scan_dec_octet_reads_0_to_255_without_a_leading_zero) {
+    using end_and_value = std::pair<std::size_t, int>;
+    const auto scan = [](std::string_view text, std::size_t pos) -> std::optional<end_and_value> {
+        const uripp::detail::dec_octet_scan octet = uripp::detail::scan_dec_octet(text, pos);
+        if (!octet.ok) {
+            return std::nullopt;
         }
-        begin = end;
-    }
-    return texts;
-}
-
-/// Texts made of 1 to `max_tokens` random tokens; the same every run.
-auto random_texts(const std::vector<std::string>& tokens, std::size_t max_tokens, std::size_t count)
-    -> std::vector<std::string> {
-    std::mt19937 engine{20261208}; // NOLINT(bugprone-random-generator-seed): the same texts on every run
-    std::uniform_int_distribution<std::size_t> token_count{1, max_tokens};
-    std::uniform_int_distribution<std::size_t> token{0, tokens.size() - 1};
-    std::vector<std::string> texts;
-    for (std::size_t i = 0; i < count; ++i) {
-        std::string text;
-        for (std::size_t n = token_count(engine); n > 0; --n) {
-            text += tokens[token(engine)];
-        }
-        texts.push_back(std::move(text));
-    }
-    return texts;
+        return end_and_value{octet.pos, octet.value};
+    };
+    EXPECT_EQ(scan("0", 0), (end_and_value{1, 0}));
+    EXPECT_EQ(scan("255.1", 0), (end_and_value{3, 255}));
+    EXPECT_EQ(scan("1.25x", 2), (end_and_value{4, 25}));
+    EXPECT_EQ(scan("199", 0), (end_and_value{3, 199}));
+    EXPECT_EQ(scan("256", 0), std::nullopt);
+    EXPECT_EQ(scan("1000", 0), std::nullopt);
+    EXPECT_EQ(scan("01", 0), std::nullopt);
+    EXPECT_EQ(scan("a1", 0), std::nullopt);
+    EXPECT_EQ(scan("1", 1), std::nullopt);
 }
 
 TEST(detail_ip_parse, parse_ipv4_accepts_four_dec_octets) {
@@ -231,7 +218,7 @@ TEST(detail_ip_parse, parse_ipv4_agrees_with_the_reference_grammar) {
     }
 }
 
-TEST(detail_ip_parse, parse_ipv6_accepts_the_valid_cases_of_the_design) {
+TEST(detail_ip_parse, parse_ipv6_accepts_valid_cases) {
     EXPECT_EQ(parse_ipv6("::"), ipv6_address{});
     EXPECT_EQ(parse_ipv6("::1"), from_groups({0, 0, 0, 0, 0, 0, 0, 1}));
     EXPECT_EQ(parse_ipv6("1::"), from_groups({1, 0, 0, 0, 0, 0, 0, 0}));
@@ -259,7 +246,7 @@ TEST(detail_ip_parse, parse_ipv6_accepts_other_valid_forms) {
         from_groups({0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}));
 }
 
-TEST(detail_ip_parse, parse_ipv6_rejects_the_invalid_cases_of_the_design) {
+TEST(detail_ip_parse, parse_ipv6_rejects_invalid_cases) {
     for (const std::string_view text :
         {":1", ":::", "1:2", "1:2:3:4:5:6:7:8:9", "1::2:3:4:5:6:7:8", "1::2::3", "1:2:3:4:5:6:7::8",
             "1:2:3:4:5:6:7::8:9", "1:2:3:4:5:6:7::1.2.3.4", "12345::", "1.2.3.4", "1:2:3:4:5:6::1.2.3.4", "::01.2.3.4",
@@ -341,7 +328,7 @@ TEST(detail_ip_parse, parse_ipvfuture_splits_version_and_address) {
     EXPECT_EQ(every->address, "azAZ09-._~!$&'()*+,;=:");
 }
 
-TEST(detail_ip_parse, ipvfuture_refers_to_the_split_text) {
+TEST(detail_ip_parse, parse_ipvfuture_refers_to_the_input_text) {
     constexpr std::string_view text = "v12.addr";
     const auto parts = parse_ipvfuture(text);
     ASSERT_TRUE(parts.has_value());

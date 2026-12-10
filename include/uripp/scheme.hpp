@@ -27,11 +27,7 @@ namespace uripp {
 /// The default port of `scheme` in the built-in scheme table, compared ignoring the case of ASCII letters; nothing
 /// when the scheme is not in the table.
 [[nodiscard]] constexpr auto default_port(std::string_view scheme) noexcept -> std::optional<std::uint16_t> {
-    const std::optional<scheme_info> info = builtin_scheme(scheme);
-    if (!info) {
-        return std::nullopt;
-    }
-    return info->default_port;
+    return builtin_scheme(scheme).and_then(&scheme_info::default_port);
 }
 
 /// A scheme table of the caller's own, to add, replace or remove entries. It is a plain value: copies are independent,
@@ -43,13 +39,7 @@ public:
     scheme_table() = default;
 
     /// A new table with the entries of the built-in one.
-    [[nodiscard]] static auto builtin() -> scheme_table {
-        scheme_table table;
-        for (const detail::builtin_scheme_entry& entry : detail::builtin_schemes) {
-            table.m_entries.emplace(std::string{entry.name}, entry.info);
-        }
-        return table;
-    }
+    [[nodiscard]] static auto builtin() -> scheme_table;
 
     /// Adds an entry for `scheme`, or replaces the entry of the same scheme. The name is not checked: a name that is no
     /// valid scheme never matches the scheme of a parsed URI.
@@ -60,21 +50,11 @@ public:
     /// Removes the entry of `scheme`; whether there was one.
     auto erase(std::string_view scheme) -> bool { return m_entries.erase(scheme) != 0; }
 
-    [[nodiscard]] auto find(std::string_view scheme) const noexcept -> std::optional<scheme_info> {
-        const auto entry = m_entries.find(scheme);
-        if (entry == m_entries.end()) {
-            return std::nullopt;
-        }
-        return entry->second;
-    }
+    [[nodiscard]] auto find(std::string_view scheme) const noexcept -> std::optional<scheme_info>;
 
     /// The default port of `scheme`; nothing when the scheme is not in the table or has no default port.
     [[nodiscard]] auto default_port(std::string_view scheme) const noexcept -> std::optional<std::uint16_t> {
-        const auto entry = m_entries.find(scheme);
-        if (entry == m_entries.end()) {
-            return std::nullopt;
-        }
-        return entry->second.default_port;
+        return find(scheme).and_then(&scheme_info::default_port);
     }
 
 private:
@@ -92,3 +72,5 @@ private:
 };
 
 } // namespace uripp
+
+#include "uripp/impl/scheme.ipp"

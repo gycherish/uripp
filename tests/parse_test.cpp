@@ -11,9 +11,7 @@
 
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <limits>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -25,19 +23,10 @@ using uripp::grammar;
 using uripp::reference_kind;
 using uripp::uri_view;
 using uripp_test::error_of;
+using uripp_test::port_value;
+using uripp_test::view_of;
 
-using port_result = uripp::result<std::optional<std::uint16_t>>;
-
-auto port_value(std::uint16_t value) -> port_result { return std::optional<std::uint16_t>{value}; }
-
-/// The view of text that must parse; the empty view when it does not.
-auto view_of(std::string_view text) -> uri_view {
-    const uripp::result<uri_view> view = uripp::parse(text);
-    EXPECT_TRUE(view.has_value()) << text << ": " << ::testing::PrintToString(error_of(view));
-    return view ? *view : uri_view{};
-}
-
-TEST(parse, parse_gives_a_view_of_the_input_text) {
+TEST(parse, gives_a_view_of_the_input_text) {
     constexpr std::string_view text = "HTTP://Example.COM:0080/%7e?Q#F";
     const uri_view view = view_of(text);
     EXPECT_EQ(view.text(), text); // case and percent-encodings unchanged
@@ -46,7 +35,7 @@ TEST(parse, parse_gives_a_view_of_the_input_text) {
     EXPECT_EQ(view.path(), "/%7e");
 }
 
-TEST(parse, parse_follows_each_grammar) {
+TEST(parse, follows_each_grammar) {
     EXPECT_TRUE(uripp::parse("a:b").has_value());
     EXPECT_TRUE(uripp::parse("//h/p").has_value());
     EXPECT_TRUE(uripp::parse("http://a/b#c", grammar::uri).has_value());
@@ -58,7 +47,7 @@ TEST(parse, parse_follows_each_grammar) {
     EXPECT_EQ(error_of(uripp::parse("a:b", grammar::relative_ref)), error::scheme_not_allowed);
 }
 
-TEST(parse, parse_returns_the_errors_of_syntax_parsing_unchanged) {
+TEST(parse, returns_the_errors_of_the_parser_unchanged) {
     const std::array<std::string_view, 12> inputs{"1a:b", "a%2", "http://a b/", "http://a@b@c/", "http://u:p%zz@h/",
         "//h:x y@z", "http://h:8%30/", "http://[::1", "http://[::1/x]", "http://[::1]x/", "http://a/[x]",
         "foo://h#a#b"};
@@ -74,11 +63,10 @@ TEST(parse, parse_returns_the_errors_of_syntax_parsing_unchanged) {
     EXPECT_TRUE(uripp::parse("abc", grammar::uri_reference, {.max_input_length = 3}).has_value());
 }
 
-/// Whether uripp::parse accepts an argument of type `S`.
 template <class S>
 concept parsable = requires(S&& text) { uripp::parse(std::forward<S>(text)); };
 
-TEST(parse, parse_rejects_a_temporary_string_at_compile_time) {
+TEST(parse, rejects_a_temporary_string_at_compile_time) {
     static_assert(!parsable<std::string>);
     static_assert(!parsable<const std::string>);
     static_assert(parsable<std::string&>);
@@ -89,8 +77,6 @@ TEST(parse, parse_rejects_a_temporary_string_at_compile_time) {
     const std::string text = "http://h/";
     EXPECT_TRUE(uripp::parse(text).has_value());
 }
-
-// Options (PARSE-10, SEC-2)
 
 TEST(parse, default_limit_is_8000000_bytes) {
     const std::string at_limit(8'000'000, 'a');
@@ -113,7 +99,6 @@ TEST(parse, literal_parses_with_the_uri_reference_grammar) {
     const uri_view relative = "/api/v1"_uri;
     EXPECT_EQ(relative.reference_kind(), reference_kind::absolute_path);
     EXPECT_EQ(""_uri, uri_view{});
-    // The same result as parsing at run time.
     const std::string text = "foo://u@[v1.x]:/p?q#f";
     EXPECT_EQ(uripp::detail::access::offsets_of("foo://u@[v1.x]:/p?q#f"_uri),
         uripp::detail::access::offsets_of(view_of(text)));

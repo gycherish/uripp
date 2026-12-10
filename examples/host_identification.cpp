@@ -37,9 +37,11 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
         case uripp::host_kind::name: {
             // "0x7f.1" is a host name: only four decimal numbers make an IPv4 address.
             const uripp::result<std::string> decoded = uri->decoded_host();
-            if (decoded) {
-                std::cout << std::format("  host name {}, decoded {}\n", uri->host(), *decoded);
+            if (!decoded) {
+                std::cout << std::format("unexpected error: {}\n", make_error_code(decoded.error()).message());
+                return 1;
             }
+            std::cout << std::format("  host name {}, decoded {}\n", uri->host(), *decoded);
             break;
         }
         case uripp::host_kind::none:
@@ -52,6 +54,7 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     // host; its original form stays readable.
     const auto tricky = uripp::parse("http://good.example%2Fevil.example/");
     if (!tricky) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(tricky.error()).message());
         return 1;
     }
     const uripp::result<std::string> decoded = tricky->decoded_host();
@@ -60,9 +63,10 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
             make_error_code(decoded.error()).message(), tricky->host());
     }
 
-    // Whether a host is empty is a direct question.
+    // An empty host exists: has_host() is true and host() is empty.
     const auto empty = uripp::parse("qemu:///system");
     if (!empty) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(empty.error()).message());
         return 1;
     }
     std::cout << std::format("{}: has a host {}, empty {}\n", empty->text(), empty->has_host(), empty->host().empty());

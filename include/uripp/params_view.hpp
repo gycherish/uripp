@@ -2,13 +2,12 @@
 
 #include "uripp/detail/access.hpp"
 #include "uripp/detail/arrow_proxy.hpp"
+#include "uripp/detail/params.hpp"
 #include "uripp/detail/percent.hpp"
 #include "uripp/error.hpp"
 #include "uripp/types.hpp"
 
-#include <cassert>
 #include <cstddef>
-#include <expected>
 #include <iterator>
 #include <ranges>
 #include <string>
@@ -95,18 +94,9 @@ public:
 
         [[nodiscard]] constexpr auto operator->() const noexcept -> detail::arrow_proxy<param_view> { return {**this}; }
 
-        constexpr auto operator++() noexcept -> iterator& {
-            const std::size_t n = m_query.size();
-            m_begin = m_end == n ? n + 1 : m_end + 1;
-            find_end();
-            return *this;
-        }
+        constexpr auto operator++() noexcept -> iterator&;
 
-        constexpr auto operator++(int) noexcept -> iterator {
-            const iterator old = *this;
-            ++*this;
-            return old;
-        }
+        constexpr auto operator++(int) noexcept -> iterator;
 
         friend constexpr auto operator==(const iterator& a, const iterator& b) noexcept -> bool {
             return a.m_begin == b.m_begin;
@@ -123,28 +113,7 @@ public:
         }
 
         /// Finds the end of the parameter that starts at m_begin, and its first '='.
-        constexpr auto find_end() noexcept -> void {
-            const std::size_t n = m_query.size();
-            if (m_begin > n) {
-                m_end = m_begin;
-                m_key_end = m_begin;
-                return;
-            }
-            const char* const p = m_query.data();
-            std::size_t key_end = std::string_view::npos;
-            std::size_t i = m_begin;
-            for (; i < n; ++i) {
-                const char c = p[i];
-                if (c == '&' || (m_semicolon && c == ';')) {
-                    break;
-                }
-                if (c == '=' && key_end == std::string_view::npos) {
-                    key_end = i;
-                }
-            }
-            m_end = i;
-            m_key_end = key_end == std::string_view::npos ? i : key_end;
-        }
+        constexpr auto find_end() noexcept -> void;
 
         std::string_view m_query{};
         /// The start of the parameter; the size of the query plus one at the end.
@@ -170,50 +139,20 @@ public:
     [[nodiscard]] constexpr auto empty() const noexcept -> bool { return m_query.empty(); }
 
     /// The number of parameters, counted anew on each call.
-    [[nodiscard]] constexpr auto size() const noexcept -> std::size_t {
-        if (empty()) {
-            return 0;
-        }
-        std::size_t count = 1;
-        for (const char c : m_query) {
-            if (is_separator(c)) {
-                ++count;
-            }
-        }
-        return count;
-    }
+    [[nodiscard]] constexpr auto size() const noexcept -> std::size_t;
 
     /// Parameter `i`, found by a linear scan. Precondition: i < size(), checked by assert; without it, the result is
     /// the empty parameter at the end of the query.
-    [[nodiscard]] constexpr auto operator[](std::size_t i) const noexcept -> param_view {
-        const iterator last = end();
-        iterator it = begin();
-        for (std::size_t k = 0; k < i && it != last; ++k) {
-            ++it;
-        }
-        assert(it != last);
-        if (it == last) {
-            return detail::access::construct<param_view>(
-                std::string_view{m_query.data() + m_query.size(), 0}, std::size_t{0}, m_rules.plus_as_space);
-        }
-        return *it;
-    }
+    [[nodiscard]] constexpr auto operator[](std::size_t i) const noexcept -> param_view;
 
     /// The first parameter whose decoded key equals `key`, a decoded byte string; end() when there is none.
-    [[nodiscard]] constexpr auto find(std::string_view key) const noexcept -> iterator {
-        const iterator last = end();
-        for (iterator it = begin(); it != last; ++it) {
-            if (key_matches(it->key(), key, m_rules)) {
-                return it;
-            }
-        }
-        return last;
-    }
+    [[nodiscard]] constexpr auto find(std::string_view key) const noexcept -> iterator;
 
-    /// A lazy forward range of the parameters whose decoded key equals `key`, for a range-based for loop.
+    /// A lazy forward range of the parameters whose decoded key equals `key`; `key` must outlive the range.
     [[nodiscard]] constexpr auto find_all(std::string_view key) const {
-        return std::views::filter(*this,
-            [key, rules = m_rules](const param_view& param) -> bool { return key_matches(param.key(), key, rules); });
+        return std::views::filter(*this, [key, rules = m_rules](const param_view& param) -> bool {
+            return detail::param_key_equals(param.key(), key, rules);
+        });
     }
 
     /// Whether a parameter's decoded key equals `key`.
@@ -221,22 +160,7 @@ public:
 
     /// All the parameters. Fails with too_many_params when there are more than max_params. It counts them first, then
     /// allocates once.
-    [[nodiscard]] auto to_vector() const -> result<std::vector<param_view>> {
-        const iterator last = end();
-        std::size_t count = 0;
-        for (iterator it = begin(); it != last; ++it) {
-            if (count == m_rules.max_params) {
-                return std::unexpected{uripp::error::too_many_params};
-            }
-            ++count;
-        }
-        std::vector<param_view> params;
-        params.reserve(count);
-        for (iterator it = begin(); it != last; ++it) {
-            params.push_back(*it);
-        }
-        return params;
-    }
+    [[nodiscard]] auto to_vector() const -> result<std::vector<param_view>>;
 
 private:
     friend struct detail::access;
@@ -244,18 +168,10 @@ private:
     /// The view of a query the library has validated, split and decoded by `rules`.
     constexpr params_view(std::string_view query, const query_rules& rules) noexcept : m_query{query}, m_rules{rules} {}
 
-    /// Whether the raw key of a parameter, decoded under `rules`, equals the decoded byte string `key`.
-    [[nodiscard]] static constexpr auto key_matches(
-        std::string_view raw_key, std::string_view key, const query_rules& rules) noexcept -> bool {
-        return detail::decoded_equals(raw_key, key, rules.plus_as_space, rules.case_insensitive_keys);
-    }
-
-    [[nodiscard]] constexpr auto is_separator(char c) const noexcept -> bool {
-        return c == '&' || (m_rules.semicolon_separator && c == ';');
-    }
-
     std::string_view m_query{};
     query_rules m_rules{};
 };
 
 } // namespace uripp
+
+#include "uripp/impl/params_view.ipp"

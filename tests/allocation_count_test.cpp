@@ -1,5 +1,4 @@
-// Replaces the global operator new of the unit tests with one that counts its calls, for the tests of the number of
-// allocations (test_support.hpp).
+// The replacement of the global operator new applies to every test linked into the same binary.
 
 #include "test_support.hpp"
 
