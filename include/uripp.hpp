@@ -12,6 +12,7 @@
 #include "uripp/params_view.hpp"
 #include "uripp/parse.hpp"
 #include "uripp/percent_encoding.hpp"
+#include "uripp/resolve.hpp"
 #include "uripp/scheme.hpp"
 #include "uripp/segments_ref.hpp"
 #include "uripp/segments_view.hpp"

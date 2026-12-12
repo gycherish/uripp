@@ -455,4 +455,128 @@ auto edited(std::string_view text, const ProxyOf& proxy_of, const Edit& edit) ->
         });
 }
 
+/// The five components of RFC 3986 section 5.2.1 as their original text; only the path always exists.
+struct rfc_components {
+    std::optional<std::string> scheme;
+    std::optional<std::string> authority;
+    std::string path;
+    std::optional<std::string> query;
+    std::optional<std::string> fragment;
+};
+
+inline auto rfc_components_of(std::string_view text) -> rfc_components {
+    const uripp::uri_view u = view_of(text);
+    const auto part = [](bool exists, std::string_view original) -> std::optional<std::string> {
+        return exists ? std::optional<std::string>{original} : std::nullopt;
+    };
+    return {.scheme = part(u.has_scheme(), u.scheme()),
+        .authority = part(u.has_authority(), u.authority()),
+        .path = std::string{u.path()},
+        .query = part(u.has_query(), u.query()),
+        .fragment = part(u.has_fragment(), u.fragment())};
+}
+
+/// RFC 3986 section 5.2.4, step by step on an input and an output buffer as the RFC states it, without the library.
+inline auto rfc_remove_dot_segments(std::string input) -> std::string {
+    std::string output;
+    const auto remove_last_segment = [&output]() -> void {
+        const std::size_t slash = output.rfind('/');
+        output.erase(slash == std::string::npos ? 0 : slash);
+    };
+    while (!input.empty()) {
+        if (input.starts_with("../")) {
+            input.erase(0, 3);
+        } else if (input.starts_with("./")) {
+            input.erase(0, 2);
+        } else if (input.starts_with("/./")) {
+            input.replace(0, 3, "/");
+        } else if (input == "/.") {
+            input = "/";
+        } else if (input.starts_with("/../")) {
+            input.replace(0, 4, "/");
+            remove_last_segment();
+        } else if (input == "/..") {
+            input = "/";
+            remove_last_segment();
+        } else if (input == "." || input == "..") {
+            input.clear();
+        } else {
+            const std::size_t end = input.find('/', 1);
+            const std::size_t length = end == std::string::npos ? input.size() : end;
+            output += input.substr(0, length);
+            input.erase(0, length);
+        }
+    }
+    return output;
+}
+
+/// RFC 3986 section 5.2.3.
+inline auto rfc_merge(const rfc_components& base, const std::string& ref_path) -> std::string {
+    if (base.authority && base.path.empty()) {
+        return "/" + ref_path;
+    }
+    const std::size_t slash = base.path.rfind('/');
+    return slash == std::string::npos ? ref_path : base.path.substr(0, slash + 1) + ref_path;
+}
+
+/// `ref` resolved against `base`, which must have a scheme, line by line as the pseudocode of RFC 3986 sections 5.2.2
+/// and 5.3 states it; then the path gets the prefix that the legality rules of the library require.
+inline auto resolve_by_rfc(std::string_view base, std::string_view ref) -> std::string {
+    const rfc_components b = rfc_components_of(base);
+    const rfc_components r = rfc_components_of(ref);
+    rfc_components t;
+    if (r.scheme) {
+        t.scheme = r.scheme;
+        t.authority = r.authority;
+        t.path = rfc_remove_dot_segments(r.path);
+        t.query = r.query;
+    } else {
+        if (r.authority) {
+            t.authority = r.authority;
+            t.path = rfc_remove_dot_segments(r.path);
+            t.query = r.query;
+        } else {
+            if (r.path.empty()) {
+                t.path = b.path;
+                t.query = r.query ? r.query : b.query;
+            } else {
+                if (r.path.starts_with('/')) {
+                    t.path = rfc_remove_dot_segments(r.path);
+                } else {
+                    t.path = rfc_merge(b, r.path);
+                    t.path = rfc_remove_dot_segments(t.path);
+                }
+                t.query = r.query;
+            }
+            t.authority = b.authority;
+        }
+        t.scheme = b.scheme;
+    }
+    t.fragment = r.fragment;
+
+    std::string result;
+    if (t.scheme) {
+        result += *t.scheme + ":";
+    }
+    if (t.authority) {
+        result += "//" + *t.authority;
+    }
+    const std::string_view first_segment = std::string_view{t.path}.substr(0, t.path.find('/'));
+    if (t.authority && !t.path.empty() && !t.path.starts_with('/')) {
+        result += "/";
+    } else if (!t.authority && t.path.starts_with("//")) {
+        result += "/.";
+    } else if (!t.scheme && !t.authority && !t.path.starts_with('/') && first_segment.contains(':')) {
+        result += "./";
+    }
+    result += t.path;
+    if (t.query) {
+        result += "?" + *t.query;
+    }
+    if (t.fragment) {
+        result += "#" + *t.fragment;
+    }
+    return result;
+}
+
 } // namespace uripp_test

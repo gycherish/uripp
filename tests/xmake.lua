@@ -33,6 +33,11 @@ target("constexpr_test")
     add_files("constexpr_test.cpp")
 target_end()
 
+target("conformance_test")
+    gtest_target()
+    add_files("conformance_test.cpp")
+target_end()
+
 -- Each compile_pass_*.cpp differs from its compile_fail_*.cpp twin only in the code that must not compile, so that
 -- the failure has no other cause.
 target("compile_test")
