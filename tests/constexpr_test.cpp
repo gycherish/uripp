@@ -1,12 +1,15 @@
 // Each group of checks is a constexpr function that runs twice: in a static_assert, in constant evaluation, and in a
 // test, at run time. A failing check calls a function that is not constexpr, so the compiler stops at that check.
 
+#include "test_support.hpp"
 #include "uripp.hpp"
 #include "uripp/detail/access.hpp"
 #include "uripp/detail/ascii.hpp"
+#include "uripp/detail/ip_format.hpp"
 #include "uripp/detail/ip_parse.hpp"
 #include "uripp/detail/offset_table.hpp"
 #include "uripp/detail/parser.hpp"
+#include "uripp/detail/part_tables.hpp"
 #include "uripp/detail/path.hpp"
 #include "uripp/detail/percent.hpp"
 
@@ -17,13 +20,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
+#include <limits>
 #include <optional>
+#include <ranges>
+#include <span>
 #include <string_view>
 
 namespace {
 
 using uripp::charset;
 using uripp::error;
+using uripp_test::text_of;
 
 auto check_failed(const char* expression) -> void { ADD_FAILURE() << "check failed: " << expression; }
 
@@ -42,6 +50,7 @@ template <class T> constexpr auto fails_with(const uripp::result<T>& r, error e)
 constexpr auto check_error_reporting() -> bool {
     CHECK(uripp::max_length == 2'147'483'647);
     CHECK(static_cast<int>(error::input_too_long) == 1 && static_cast<int>(error::base_not_uri) == 14);
+    CHECK(static_cast<int>(error::missing_leading_slash) == 15 && static_cast<int>(error::no_space) == 16);
     const uripp::result<int> value = 3;
     CHECK(value.has_value() && *value == 3);
     const uripp::result<int> failed = std::unexpected{error::result_too_long};
@@ -124,12 +133,77 @@ constexpr auto check_validation() -> bool {
     CHECK(decoded_equals("a%2Bb", "A+B", false, true));
     CHECK(!decoded_equals("a%2Bb", "A+B", false, false));
     CHECK(decoded_equals("a+b", "a b", true, false));
+    CHECK(!decoded_equals("%zz", "%zz", false, false));
     return true;
 }
 
 static_assert(check_validation());
 
 TEST(constexpr_test, validation_and_decoding) { EXPECT_TRUE(check_validation()); }
+
+constexpr auto check_buffer_encoding() -> bool {
+    std::array<char, 8> out{'?', '?', '?', '?', '?', '?', '?', '?'};
+    CHECK(uripp::encode(out, "a b", uripp::path_chars) == 5U);
+    CHECK(text_of(out) == "a%20b???");
+    CHECK(fails_with(uripp::encode(std::span{out}.first(4), "a b+", uripp::path_chars), error::no_space));
+    CHECK(text_of(out) == "a%20b???");
+    CHECK(uripp::encode(out, "a b+c", uripp::param_chars, {.space_as_plus = true}) == 7U);
+    CHECK(text_of(out) == "a+b%2Bc?");
+    CHECK(uripp::encode(std::span<char>{}, "", uripp::path_chars) == 0U);
+    CHECK(uripp::encoded_size("a b", uripp::path_chars) == 5U);
+    CHECK(uripp::encoded_size("a b+c", uripp::param_chars, {.space_as_plus = true}) == 7U);
+
+    using uripp::detail::saturating_encoded_length;
+    constexpr std::size_t largest = std::numeric_limits<std::size_t>::max();
+    CHECK(saturating_encoded_length(largest - 2, 1) == largest && saturating_encoded_length(largest - 1, 1) == largest);
+    return true;
+}
+
+static_assert(check_buffer_encoding());
+
+TEST(constexpr_test, buffer_encoding) { EXPECT_TRUE(check_buffer_encoding()); }
+
+constexpr auto check_buffer_decoding() -> bool {
+    std::array<char, 8> out{'?', '?', '?', '?', '?', '?', '?', '?'};
+    CHECK(uripp::decode(out, "a%20b+c", {.plus_as_space = true}) == 5U);
+    CHECK(text_of(out) == "a b c???");
+    CHECK(fails_with(uripp::decode(std::span{out}.first(2), "x%20y"), error::no_space));
+    CHECK(fails_with(uripp::decode(out, "x%2"), error::invalid_percent_encoding));
+    CHECK(text_of(out) == "a b c???");
+    CHECK(uripp::decode(std::span<char>{}, "") == 0U);
+
+    std::array<char, 5> in_place{'a', '%', '2', '0', 'b'};
+    CHECK(uripp::decode(in_place, text_of(in_place)) == 3U);
+    CHECK(text_of(in_place) == "a b0b");
+
+    CHECK(uripp::decoded_size("a%20b") == 3U);
+    CHECK(fails_with(uripp::decoded_size("a%2"), error::invalid_percent_encoding));
+
+    using namespace uripp::detail;
+    const decoded_measure measure = measure_decoded("a%2%41");
+    CHECK(measure.length == 4 && !measure.valid);
+    std::array<char, 4> raw{};
+    CHECK(decode_into(raw.data(), "a%2%41", false) == raw.data() + raw.size());
+    CHECK(text_of(raw) == "a%2A");
+    return true;
+}
+
+static_assert(check_buffer_decoding());
+
+TEST(constexpr_test, buffer_decoding) { EXPECT_TRUE(check_buffer_decoding()); }
+
+constexpr auto check_decoded_comparison() -> bool {
+    CHECK(uripp::decoded_equals("caf%C3%A9", "caf\xC3\xA9"));
+    CHECK(uripp::decoded_equals("a%2Fb", "a/b"));
+    CHECK(!uripp::decoded_equals("a+b", "a b") && uripp::decoded_equals("a+b", "a b", {.plus_as_space = true}));
+    CHECK(uripp::decoded_iequals("%55sers", "users") && !uripp::decoded_equals("%55sers", "users"));
+    CHECK(!uripp::decoded_equals("%zz", "%zz") && !uripp::decoded_iequals("%zz", "%ZZ"));
+    return true;
+}
+
+static_assert(check_decoded_comparison());
+
+TEST(constexpr_test, decoded_comparison) { EXPECT_TRUE(check_decoded_comparison()); }
 
 constexpr auto check_ascii_and_hex() -> bool {
     using namespace uripp::detail;
@@ -152,7 +226,7 @@ constexpr auto check_address_types() -> bool {
     using uripp::ipv4_address;
     using uripp::ipv6_address;
     constexpr ipv4_address loopback{std::uint32_t{0x7F000001}};
-    CHECK(loopback.bytes() == std::array<std::uint8_t, 4>{127, 0, 0, 1});
+    CHECK(loopback.to_bytes() == std::array<std::uint8_t, 4>{127, 0, 0, 1});
     CHECK(loopback.to_uint() == 0x7F000001U);
     CHECK(loopback == ipv4_address{std::array<std::uint8_t, 4>{127, 0, 0, 1}});
     CHECK((ipv4_address{} <=> loopback) == std::strong_ordering::less);
@@ -160,9 +234,16 @@ constexpr auto check_address_types() -> bool {
 
     std::array<std::uint8_t, 16> one{};
     one[15] = 1;
-    CHECK(ipv6_address{one}.bytes() == one);
+    CHECK(ipv6_address{one}.to_bytes() == one);
     CHECK(ipv6_address{} < ipv6_address{one});
     CHECK(ipv6_address{one} == ipv6_address{one});
+
+    std::array<std::uint8_t, 16> mapped{};
+    mapped[10] = 0xFF;
+    mapped[11] = 0xFF;
+    mapped[12] = 127;
+    mapped[15] = 1;
+    CHECK(ipv6_address{loopback}.to_bytes() == mapped);
     return true;
 }
 
@@ -170,9 +251,61 @@ static_assert(check_address_types());
 
 TEST(constexpr_test, address_types) { EXPECT_TRUE(check_address_types()); }
 
+constexpr auto check_address_predicates() -> bool {
+    using uripp::ipv4_address;
+    using uripp::ipv6_address;
+    CHECK(ipv4_address::any() == ipv4_address{} && ipv4_address::any().is_unspecified());
+    CHECK(ipv4_address::loopback().to_uint() == 0x7F000001U && ipv4_address::loopback().is_loopback());
+    CHECK(ipv4_address::broadcast().to_uint() == 0xFFFFFFFFU && !ipv4_address::broadcast().is_multicast());
+    CHECK(ipv4_address{std::uint32_t{0x7FFFFFFF}}.is_loopback() &&
+        !ipv4_address{std::uint32_t{0x80000000}}.is_loopback());
+    CHECK(ipv4_address{std::uint32_t{0xE0000000}}.is_multicast() &&
+        ipv4_address{std::uint32_t{0xEFFFFFFF}}.is_multicast());
+    CHECK(!ipv4_address{std::uint32_t{0xDFFFFFFF}}.is_multicast() &&
+        !ipv4_address{std::uint32_t{0xF0000000}}.is_multicast());
+    CHECK(!ipv4_address{std::uint32_t{1}}.is_unspecified());
+
+    CHECK(ipv6_address::loopback().is_loopback() && !ipv6_address::loopback().is_unspecified());
+    CHECK(ipv6_address{}.is_unspecified() && !ipv6_address{}.is_loopback() && !ipv6_address{}.is_v4_mapped());
+    const ipv6_address mapped_loopback{ipv4_address::loopback()};
+    CHECK(mapped_loopback.is_v4_mapped() && !mapped_loopback.is_loopback());
+    const ipv6_address mapped_any{ipv4_address::any()};
+    CHECK(mapped_any.is_v4_mapped() && !mapped_any.is_unspecified());
+    return true;
+}
+
+static_assert(check_address_predicates());
+
+TEST(constexpr_test, address_predicates) { EXPECT_TRUE(check_address_predicates()); }
+
+constexpr auto check_address_text_parsing() -> bool {
+    using uripp::ipv4_address;
+    using uripp::ipv6_address;
+    using uripp::parse_ipv4_address;
+    using uripp::parse_ipv6_address;
+    CHECK(parse_ipv4_address("192.0.2.1") == ipv4_address{std::uint32_t{0xC0000201}});
+    CHECK(parse_ipv4_address("255.255.255.255") == ipv4_address::broadcast());
+    CHECK(fails_with(parse_ipv4_address("1.2.3.04"), error::invalid_ip_literal));
+    CHECK(fails_with(parse_ipv4_address("::1"), error::invalid_ip_literal));
+    CHECK(fails_with(parse_ipv4_address(""), error::invalid_ip_literal));
+
+    CHECK(parse_ipv6_address("::1") == ipv6_address::loopback());
+    CHECK(parse_ipv6_address("::FFFF:192.0.2.1") == ipv6_address{ipv4_address{std::uint32_t{0xC0000201}}});
+    CHECK(fails_with(parse_ipv6_address("[::1]"), error::invalid_ip_literal));
+    CHECK(fails_with(parse_ipv6_address("192.0.2.1"), error::invalid_ip_literal));
+    CHECK(fails_with(parse_ipv6_address("fe80::1%eth0"), error::invalid_ip_literal));
+    const uripp::result<ipv6_address> mapped = parse_ipv6_address("::ffff:127.0.0.1");
+    CHECK(mapped.has_value() && mapped->is_v4_mapped() && !mapped->is_loopback());
+    return true;
+}
+
+static_assert(check_address_text_parsing());
+
+TEST(constexpr_test, address_text_parsing) { EXPECT_TRUE(check_address_text_parsing()); }
+
 constexpr auto check_ip_parsing() -> bool {
     using namespace uripp::detail;
-    CHECK(parse_ipv4("192.0.2.1") == uripp::ipv4_address{std::uint32_t{0xC0000201}});
+    CHECK(parse_ipv4("192.0.2.1") == std::array<std::uint8_t, 4>{192, 0, 2, 1});
     CHECK(!parse_ipv4("1.2.3.04").has_value());
     CHECK(!parse_ipv4("0x7f.1").has_value());
 
@@ -181,8 +314,9 @@ constexpr auto check_ip_parsing() -> bool {
     mapped[11] = 0xFF;
     mapped[12] = 192;
     mapped[15] = 1;
-    CHECK(parse_ipv6("::ffff:192.0.0.1") == uripp::ipv6_address{mapped});
-    CHECK(parse_ipv6("::") == uripp::ipv6_address{});
+    CHECK(parse_ipv6("::ffff:192.0.0.1") == mapped);
+    CHECK(is_v4_mapped(mapped) && !is_v4_mapped(std::array<std::uint8_t, 16>{}));
+    CHECK(parse_ipv6("::") == std::array<std::uint8_t, 16>{});
     CHECK(parse_ipv6("1:2:3:4:5:6:7:8").has_value());
     CHECK(fails_with(parse_ipv6("1::2::3"), error::invalid_ip_literal));
     CHECK(fails_with(parse_ipv6("::1.2.3.256"), error::invalid_ip_literal));
@@ -193,6 +327,11 @@ constexpr auto check_ip_parsing() -> bool {
     CHECK(future.has_value() && future->version == "F" && future->address == "a:b");
     CHECK(fails_with(parse_ipvfuture("v1."), error::invalid_ip_literal));
     CHECK(fails_with(parse_ipvfuture("x1.a"), error::invalid_ip_literal));
+
+    CHECK(host_address_kind("2001:DB8::1") == uripp::host_kind::ipv6);
+    CHECK(host_address_kind("192.0.2.1") == uripp::host_kind::ipv4);
+    CHECK(host_address_kind("va.gov") == uripp::host_kind::name && host_address_kind("") == uripp::host_kind::name);
+    CHECK(host_address_kind("[::1]") == uripp::host_kind::name);
     return true;
 }
 
@@ -322,6 +461,99 @@ constexpr auto check_segments_and_params() -> bool {
 static_assert(check_segments_and_params());
 
 TEST(constexpr_test, segments_and_params) { EXPECT_TRUE(check_segments_and_params()); }
+
+constexpr auto check_backward_iteration() -> bool {
+    constexpr std::string_view path = "/a/b%2F//c";
+    const auto segments = uripp::detail::access::construct<uripp::segments_view>(path);
+    CHECK(segments.front() == "a" && segments.front().data() == path.data() + 1);
+    CHECK(segments.back() == "c" && segments.back().data() == path.data() + 9);
+    auto it = segments.end();
+    --it;
+    it--;
+    CHECK(it->empty() && it->data() == path.data() + 8);
+    std::size_t steps = 0;
+    for (const std::string_view segment : segments | std::views::reverse) {
+        CHECK(steps != 1 || segment.empty());
+        CHECK(steps != 2 || segment == "b%2F");
+        ++steps;
+    }
+    CHECK(steps == 4);
+    CHECK(uripp::detail::access::construct<uripp::segments_view>("/a/b/").back().empty());
+
+    const auto params = uripp::detail::access::construct<uripp::params_view>(
+        "a=1&b&a=3&A=4", uripp::query_rules{.case_insensitive_keys = true});
+    CHECK(params.find_last("a")->text() == "A=4");
+    CHECK(params.find_last("b")->text() == "b" && !params.find_last("b")->has_value());
+    CHECK(params.find_last("c") == params.end());
+    CHECK(params.count("a") == 3 && params.count("b") == 1 && params.count("c") == 0);
+    auto last = params.end();
+    CHECK((--last)->text() == "A=4");
+    CHECK((--last)->value() == "3");
+    CHECK((--last)->key() == "b");
+    CHECK(--last == params.begin());
+
+    const auto semicolons = uripp::detail::access::construct<uripp::params_view>(
+        "a=1;b=2", uripp::query_rules{.semicolon_separator = true});
+    CHECK(std::ranges::prev(semicolons.end())->key() == "b");
+    return true;
+}
+
+static_assert(check_backward_iteration());
+
+TEST(constexpr_test, backward_iteration) { EXPECT_TRUE(check_backward_iteration()); }
+
+constexpr auto check_part_parsing() -> bool {
+    using namespace uripp::detail;
+    constexpr std::string_view target = "/a/b?q=1";
+    const auto origin_form = parse_origin_form_table(target);
+    CHECK(origin_form.has_value());
+    CHECK(origin_form->slice(component::path, target) == "/a/b");
+    CHECK(origin_form->slice(component::query, target) == "q=1");
+    CHECK(!origin_form->has(component::fragment, target.size()));
+    CHECK(origin_form->range(component::fragment, target.size()) == text_range{.begin = 8, .end = 8});
+    constexpr std::string_view evil = "//evil.com/x";
+    CHECK(parse_origin_form_table(evil)->slice(component::path, evil) == evil);
+    CHECK(!parse_origin_form_table(evil)->has(component::authority, evil.size()));
+    CHECK(parse_origin_form_table("/a?")->has(component::query, 3));
+    CHECK(origin_form_table{}.has(component::path, 0) && !origin_form_table{}.has(component::query, 0));
+    CHECK(fails_with(parse_origin_form_table(""), error::missing_leading_slash));
+    CHECK(fails_with(parse_origin_form_table("*"), error::missing_leading_slash));
+    CHECK(fails_with(parse_origin_form_table("/a#f"), error::fragment_not_allowed));
+    CHECK(fails_with(parse_origin_form_table("//[::1]/"), error::invalid_character));
+    CHECK(fails_with(parse_origin_form_table("/a%zz"), error::invalid_percent_encoding));
+    CHECK(fails_with(parse_origin_form_table("/abc", 3), error::input_too_long));
+
+    constexpr std::string_view authority_text = "u:p@[::1]:443";
+    const auto authority = parse_authority_table(authority_text);
+    CHECK(authority.has_value() && authority->host_kind() == host_kind::ipv6);
+    CHECK(authority->slice(component::authority, authority_text) == authority_text);
+    CHECK(authority->slice(component::user, authority_text) == "u");
+    CHECK(authority->slice(component::password, authority_text) == "p");
+    CHECK(authority->slice(component::host, authority_text) == "[::1]");
+    CHECK(authority->slice(component::port, authority_text) == "443");
+    CHECK(!authority->has(component::path, authority_text.size()));
+    CHECK(parse_authority_table("") == authority_table{});
+    CHECK(authority_table{}.host_kind() == host_kind::name);
+    CHECK(parse_authority_table("127.0.0.1:8080")->host_kind() == host_kind::ipv4);
+    CHECK(!parse_authority_table("h")->has(component::port, 1) && parse_authority_table("h:")->has(component::port, 2));
+    CHECK(fails_with(parse_authority_table("h/x"), error::invalid_character));
+    CHECK(fails_with(parse_authority_table("[::1"), error::invalid_ip_literal));
+    CHECK(fails_with(parse_authority_table("h:80/x"), error::invalid_port));
+    CHECK(fails_with(parse_authority_table("h%zz"), error::invalid_percent_encoding));
+    CHECK(fails_with(parse_authority_table("abc", 2), error::input_too_long));
+
+    CHECK(check_path("a:b/c").has_value() && check_path("//a").has_value() && check_path("").has_value());
+    CHECK(fails_with(check_path("a?b"), error::invalid_character));
+    CHECK(fails_with(check_path("ab", 1), error::input_too_long));
+    CHECK(check_query("a=1&b?c").has_value() && check_query("").has_value());
+    CHECK(fails_with(check_query("a#b"), error::invalid_character));
+    CHECK(fails_with(check_query("ab", 1), error::input_too_long));
+    return true;
+}
+
+static_assert(check_part_parsing());
+
+TEST(constexpr_test, part_parsing) { EXPECT_TRUE(check_part_parsing()); }
 
 // 20 000-byte inputs within the default step limits
 
@@ -560,7 +792,153 @@ static_assert(check_uri_literals());
 
 TEST(constexpr_test, uri_literals) { EXPECT_TRUE(check_uri_literals()); }
 
-// 20 000-byte URI literals within the default step limits
+struct combinations_row {
+    std::string_view text;
+    std::string_view target;
+    std::string_view host_and_port;
+    std::string_view origin;
+    std::string_view resource;
+};
+
+constexpr auto check_combinations() -> bool {
+    constexpr std::array<combinations_row, 8> rows{{
+        {.text = "http://u@h:8/p?q#f",
+            .target = "/p?q",
+            .host_and_port = "h:8",
+            .origin = "http://u@h:8",
+            .resource = "/p?q#f"},
+        {.text = "http://h", .target = "", .host_and_port = "h", .origin = "http://h", .resource = ""},
+        {.text = "http://h?q#f", .target = "?q", .host_and_port = "h", .origin = "http://h", .resource = "?q#f"},
+        {.text = "http://[::1]:/a",
+            .target = "/a",
+            .host_and_port = "[::1]:",
+            .origin = "http://[::1]:",
+            .resource = "/a"},
+        {.text = "//h/p", .target = "/p", .host_and_port = "h", .origin = "//h", .resource = "/p"},
+        {.text = "file:///x", .target = "/x", .host_and_port = "", .origin = "file://", .resource = "/x"},
+        {.text = "mailto:a@b?s#f", .target = "a@b?s", .host_and_port = "", .origin = "", .resource = "a@b?s#f"},
+        {.text = "#f", .target = "", .host_and_port = "", .origin = "", .resource = "#f"},
+    }};
+    for (const combinations_row& r : rows) {
+        const auto view = uripp::parse(r.text);
+        CHECK(view.has_value());
+        CHECK(view->target() == r.target && view->target().data() == view->path().data());
+        CHECK(view->host_and_port() == r.host_and_port && view->host_and_port().data() == view->host().data());
+        CHECK(view->origin() == r.origin && view->origin().data() == r.text.data());
+        CHECK(view->resource() == r.resource && view->resource().data() == view->path().data());
+    }
+    CHECK("https://h:1/a?b#c"_uri.target() == "/a?b");
+    return true;
+}
+
+static_assert(check_combinations());
+
+TEST(constexpr_test, combinations) { EXPECT_TRUE(check_combinations()); }
+
+constexpr auto check_scheme_comparison() -> bool {
+    CHECK(uripp::parse("HTTPS://h/")->has_scheme("https"));
+    CHECK(!uripp::parse("HTTPS://h/")->has_scheme("http"));
+    CHECK(!uripp::parse("//h/")->has_scheme("http"));
+    CHECK(uripp::parse("Svn+SSH://h/")->has_scheme("svn+ssh"));
+    CHECK(!uripp::parse("http://h/")->has_scheme(""));
+    CHECK("wss://h/"_uri.has_scheme("WSS"));
+    return true;
+}
+
+static_assert(check_scheme_comparison());
+
+TEST(constexpr_test, scheme_comparison) { EXPECT_TRUE(check_scheme_comparison()); }
+
+constexpr auto check_part_entries() -> bool {
+    using uripp::parse_authority;
+    using uripp::parse_origin_form;
+    using uripp::parse_path;
+    using uripp::parse_query;
+
+    CHECK(parse_origin_form("/")->path() == "/" && !parse_origin_form("/")->has_query());
+    CHECK(parse_origin_form("/a/b?q=1")->path() == "/a/b" && parse_origin_form("/a/b?q=1")->query() == "q=1");
+    CHECK(parse_origin_form("/a?")->has_query() && parse_origin_form("/a?")->query().empty());
+    CHECK(parse_origin_form("/a?b?c")->path() == "/a" && parse_origin_form("/a?b?c")->query() == "b?c");
+    const auto evil = parse_origin_form("//evil.com/x");
+    CHECK(evil.has_value() && evil->path() == "//evil.com/x" && evil->segments().size() == 3);
+    CHECK(evil->segments().front().empty() && evil->segments()[1] == "evil.com" && evil->segments().back() == "x");
+    CHECK(fails_with(parse_origin_form(""), error::missing_leading_slash));
+    CHECK(fails_with(parse_origin_form("a/b"), error::missing_leading_slash));
+    CHECK(fails_with(parse_origin_form("*"), error::missing_leading_slash));
+    CHECK(fails_with(parse_origin_form("/a#f"), error::fragment_not_allowed));
+    CHECK(fails_with(parse_origin_form("/a b"), error::invalid_character));
+    CHECK(fails_with(parse_origin_form("//[::1]/"), error::invalid_character));
+    CHECK(fails_with(parse_origin_form("/a%zz"), error::invalid_percent_encoding));
+    CHECK(fails_with(parse_origin_form("/abc", {.max_input_length = 3}), error::input_too_long));
+
+    CHECK(parse_authority("example.com:443")->host_kind() == host_kind::name);
+    CHECK(parse_authority("example.com:443")->port() == "443");
+    CHECK(parse_authority("127.0.0.1:8080")->host_kind() == host_kind::ipv4);
+    CHECK(parse_authority("[::1]:443")->host() == "[::1]" && parse_authority("[::1]:443")->port() == "443");
+    CHECK(parse_authority("localhost")->host() == "localhost" && !parse_authority("localhost")->has_port());
+    CHECK(parse_authority("h:")->has_port() && parse_authority("h:")->port().empty());
+    CHECK(parse_authority("u@h:1")->userinfo() == "u" && parse_authority("u@h:1")->host() == "h");
+    CHECK(parse_authority("a,b")->host() == "a,b");
+    CHECK(parse_authority("")->host().empty() && parse_authority("")->host_kind() == host_kind::name);
+    for (const std::string_view text : {"h/x", "h?x", "h#x", "a b", "a@b@c"}) {
+        CHECK(fails_with(parse_authority(text), error::invalid_character));
+    }
+    CHECK(fails_with(parse_authority("[::1"), error::invalid_ip_literal));
+    CHECK(fails_with(parse_authority("h:8x"), error::invalid_port));
+    CHECK(fails_with(parse_authority("h:80:90"), error::invalid_port));
+    CHECK(fails_with(parse_authority("h%zz"), error::invalid_percent_encoding));
+    CHECK(fails_with(parse_authority("abc", {.max_input_length = 2}), error::input_too_long));
+
+    const auto path = parse_path("a:b/c");
+    CHECK(path.has_value() && !path->is_absolute() && path->size() == 2 && path->front() == "a:b");
+    CHECK(fails_with(parse_path("a?b"), error::invalid_character));
+    CHECK(parse_query("a=1&b")->size() == 2);
+    CHECK(parse_query("a+b=1", {.plus_as_space = true})->contains("a b"));
+    CHECK(fails_with(parse_query("a#b"), error::invalid_character));
+    CHECK(fails_with(parse_query("ab", {}, {.max_input_length = 1}), error::input_too_long));
+    return true;
+}
+
+static_assert(check_part_entries());
+
+TEST(constexpr_test, part_entries) { EXPECT_TRUE(check_part_entries()); }
+
+constexpr auto check_partial_views() -> bool {
+    constexpr std::string_view target = "/a%20b/c?x=1&y";
+    const auto origin_form = uripp::parse_origin_form(target);
+    CHECK(origin_form.has_value());
+    CHECK(origin_form->text() == target && origin_form->text().data() == target.data());
+    CHECK(origin_form->segments().front() == "a%20b" && origin_form->params().contains("y"));
+    CHECK(origin_form->params().find("x")->value() == "1");
+    CHECK(origin_form->target() == target && origin_form->resource() == target);
+    CHECK(uripp::origin_form_view{}.path().empty() && !uripp::origin_form_view{}.has_query());
+    CHECK(uripp::origin_form_view{}.target().empty() && uripp::origin_form_view{}.segments().empty());
+
+    constexpr std::string_view host = "u:p@[::1]:0443";
+    const auto authority = uripp::parse_authority(host);
+    CHECK(authority.has_value() && authority->text() == host);
+    CHECK(authority->has_userinfo() && authority->has_user() && authority->has_password());
+    CHECK(authority->userinfo() == "u:p" && authority->user() == "u" && authority->password() == "p");
+    CHECK(authority->host() == "[::1]" && authority->host_kind() == host_kind::ipv6);
+    CHECK(authority->host_ipv6() == uripp::ipv6_address::loopback() && authority->host_address() == "::1");
+    CHECK(!authority->host_ipv4().has_value() && !authority->host_ipvfuture().has_value());
+    CHECK(port_is(authority->port_number(), port{443}));
+    CHECK(authority->host_and_port() == "[::1]:0443" && authority->host_and_port().data() == host.data() + 4);
+    CHECK(uripp::parse_authority("192.0.2.1")->host_ipv4() == uripp::ipv4_address{std::uint32_t{0xC0000201}});
+    const auto future = uripp::parse_authority("[v1.x]");
+    CHECK(future.has_value() && future->host_ipvfuture().has_value() && future->host_ipvfuture()->address == "x");
+    CHECK(port_is(uripp::parse_authority("h:")->port_number(), port{}));
+    CHECK(fails_with(uripp::parse_authority("h:65536")->port_number(), error::port_out_of_range));
+    CHECK(uripp::authority_view{}.host().empty() && uripp::authority_view{}.host_kind() == host_kind::name);
+    CHECK(!uripp::authority_view{}.has_port() && uripp::authority_view{}.host_and_port().empty());
+    return true;
+}
+
+static_assert(check_partial_views());
+
+TEST(constexpr_test, partial_views) { EXPECT_TRUE(check_partial_views()); }
+
+// 20 000-byte literals within the default step limits
 
 // Each literal is exactly 20 000 bytes: a head and a tail of 20 bytes together, around 999 copies of a 20-byte unit.
 // The macros only repeat a string literal, so that adjacent literals concatenate; parentheses around the argument
@@ -583,6 +961,14 @@ constexpr uri_view long_ipvfuture_literal = "http://[v1.aaaaaaa" REPEAT_999("aaa
 constexpr uri_view long_port_literal = "http://h:11111111111" REPEAT_999("11111111111111111111") ""_uri;
 constexpr uri_view long_query_literal = "http://h/?aaaaaaaaaa" REPEAT_999("a=b&a=b&a=b&a=b&a=b&") ""_uri;
 constexpr uri_view long_fragment_literal = "http://h/#ffffffffff" REPEAT_999("ffffffffffffffffffff") ""_uri;
+
+constexpr std::string_view long_origin_form_path_literal = "/aaaaaaaaaaaaaaaaaaa" REPEAT_999("seg/seg/seg/seg/seg/");
+constexpr std::string_view long_origin_form_query_literal = "/?aaaaaaaaaaaaaaaaaa" REPEAT_999("a=b&a=b&a=b&a=b&a=b&");
+constexpr std::string_view long_part_path_literal = "aaaaaaaaaaaaaaaaaaaa" REPEAT_999("seg/seg/seg/seg/seg/");
+constexpr std::string_view long_part_query_literal = "aaaaaaaaaaaaaaaaaaaa" REPEAT_999("a=b&a=b&a=b&a=b&a=b&");
+constexpr std::string_view long_authority_host_literal = "aaaaaaaaaaaaaaaaa" REPEAT_999("aaaaaaaaaaaaaaaaaaaa") ":80";
+constexpr std::string_view long_authority_userinfo_literal =
+    "u:pppppppppppppppp" REPEAT_999("pppppppppppppppppppp") "@h";
 
 #undef REPEAT_999
 #undef REPEAT_111
@@ -612,5 +998,44 @@ constexpr auto check_long_literals() -> bool {
 static_assert(check_long_literals());
 
 TEST(constexpr_test, long_literals) { EXPECT_TRUE(check_long_literals()); }
+
+/// Whether `text` is 20 000 bytes and parses as an origin-form whose component `c` is `size` bytes long.
+constexpr auto origin_form_parses_long(std::string_view text, component c, std::size_t size) -> bool {
+    const auto table = uripp::detail::parse_origin_form_table(text);
+    CHECK(text.size() == long_length && table.has_value());
+    CHECK(table->slice(c, text).size() == size);
+    return true;
+}
+
+/// Whether `text` is 20 000 bytes and parses as an authority whose component `c` is `size` bytes long.
+constexpr auto authority_parses_long(std::string_view text, component c, std::size_t size) -> bool {
+    const auto table = uripp::detail::parse_authority_table(text);
+    CHECK(text.size() == long_length && table.has_value());
+    CHECK(table->slice(c, text).size() == size);
+    return true;
+}
+
+constexpr auto part_is_valid_long(std::string_view text, component c) -> bool {
+    CHECK(text.size() == long_length);
+    CHECK((c == component::path ? uripp::detail::check_path(text) : uripp::detail::check_query(text)).has_value());
+    return true;
+}
+
+// One static_assert per input: the step limit applies to each constant evaluation.
+static_assert(origin_form_parses_long(long_origin_form_path_literal, component::path, long_length));
+static_assert(origin_form_parses_long(long_origin_form_query_literal, component::query, long_length - 2));
+static_assert(part_is_valid_long(long_part_path_literal, component::path));
+static_assert(part_is_valid_long(long_part_query_literal, component::query));
+static_assert(authority_parses_long(long_authority_host_literal, component::host, long_length - 3));
+static_assert(authority_parses_long(long_authority_userinfo_literal, component::userinfo, long_length - 2));
+
+TEST(constexpr_test, long_part_literals) {
+    EXPECT_TRUE(origin_form_parses_long(long_origin_form_path_literal, component::path, long_length));
+    EXPECT_TRUE(origin_form_parses_long(long_origin_form_query_literal, component::query, long_length - 2));
+    EXPECT_TRUE(part_is_valid_long(long_part_path_literal, component::path));
+    EXPECT_TRUE(part_is_valid_long(long_part_query_literal, component::query));
+    EXPECT_TRUE(authority_parses_long(long_authority_host_literal, component::host, long_length - 3));
+    EXPECT_TRUE(authority_parses_long(long_authority_userinfo_literal, component::userinfo, long_length - 2));
+}
 
 } // namespace

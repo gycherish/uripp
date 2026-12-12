@@ -3,9 +3,11 @@
 /// @file
 /// Includes every public uripp header; a program usually includes only this one, as `#include <uripp.hpp>`.
 
+#include "uripp/authority_view.hpp"
 #include "uripp/charset.hpp"
 #include "uripp/error.hpp"
 #include "uripp/ip_address.hpp"
+#include "uripp/origin_form_view.hpp"
 #include "uripp/params_ref.hpp"
 #include "uripp/params_view.hpp"
 #include "uripp/parse.hpp"

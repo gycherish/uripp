@@ -9,6 +9,15 @@
 
 namespace uripp::detail {
 
+constexpr auto is_v4_mapped(const std::array<std::uint8_t, 16>& octets) noexcept -> bool {
+    for (std::size_t i = 0; i < 10; ++i) {
+        if (octets[i] != 0) {
+            return false;
+        }
+    }
+    return octets[10] == 0xFF && octets[11] == 0xFF;
+}
+
 constexpr auto write_ipv4(const std::array<std::uint8_t, 4>& octets, char* out) noexcept -> char* {
     for (std::size_t i = 0; i < octets.size(); ++i) {
         if (i > 0) {
@@ -41,11 +50,7 @@ constexpr auto write_hex_group(unsigned int group, char* out) noexcept -> char* 
 }
 
 constexpr auto write_ipv6(const std::array<std::uint8_t, 16>& octets, char* out) noexcept -> char* {
-    bool ipv4_mapped = octets[10] == 0xFF && octets[11] == 0xFF;
-    for (std::size_t i = 0; i < 10; ++i) {
-        ipv4_mapped = ipv4_mapped && octets[i] == 0;
-    }
-    if (ipv4_mapped) {
+    if (is_v4_mapped(octets)) {
         for (const char c : std::string_view{"::ffff:"}) {
             *out++ = c;
         }

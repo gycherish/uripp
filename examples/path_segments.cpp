@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std::format or std::cout ends the program
     const auto uri = uripp::parse("https://example.com/files/a%2Fb/report%20v2.pdf");
@@ -80,6 +81,20 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     std::cout << std::format("\"a/b:c\" without its first segment: {}, next segment {}\n", *relative, *next);
     if (relative->text() != "./b:c" || *next != "b:c") {
         std::cout << std::format("unexpected text: {}\n", *relative);
+        return 1;
+    }
+
+    // A group of segments, such as a std::vector or a braced list, is inserted in one edit, which assembles the URI
+    // once; the returned iterator points to the first of them.
+    const std::vector<std::string> folders{"2026", "Q4 reports"};
+    const auto inserted = edit.insert_decoded(std::ranges::next(edit.begin()), folders);
+    if (!inserted) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(inserted.error()).message());
+        return 1;
+    }
+    std::cout << std::format("group inserted: {}, first new segment {}\n", file, **inserted);
+    if (file.text() != "https://example.com/files/2026/Q4%20reports/a%2Fc/report%20v3.pdf" || **inserted != "2026") {
+        std::cout << std::format("unexpected text: {}\n", file);
         return 1;
     }
     return 0;

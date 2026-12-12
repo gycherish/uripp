@@ -5,6 +5,7 @@
 #include "uripp/detail/assemble.hpp"
 #include "uripp/detail/authority.hpp"
 #include "uripp/detail/ip_format.hpp"
+#include "uripp/detail/ip_parse.hpp"
 #include "uripp/detail/layout.hpp"
 #include "uripp/detail/offset_table.hpp"
 #include "uripp/detail/parser.hpp"
@@ -14,6 +15,7 @@
 #include "uripp/detail/text_range.hpp"
 #include "uripp/error.hpp"
 #include "uripp/ip_address.hpp"
+#include "uripp/origin_form_view.hpp"
 #include "uripp/params_ref.hpp"
 #include "uripp/params_view.hpp"
 #include "uripp/parse.hpp"
@@ -43,16 +45,23 @@ namespace uripp {
 /// path gets a prefix in front: "/" after an authority, "/." for a path that starts with "//" without one, and "./"
 /// for a first segment with ':' without a scheme; path() includes it. A change that fails, with result_too_long
 /// when the text would be longer than max_length, leaves the value unchanged. A change rewrites the text in place
-/// when it fits the capacity, and otherwise allocates once, growing the capacity by at least half; removals never
-/// allocate. Every change invalidates the string_views, views and iterators taken from the value before it.
+/// when it fits the capacity and its input does not refer to the text of the value, and otherwise allocates once,
+/// growing the capacity by at least half; removals never allocate. Every change invalidates the string_views, views and
+/// iterators taken from the value before it, and so do reserve() when it allocates, clear() and swap().
 class uri : public uri_base {
 public:
-    /// The empty relative reference.
+    /// The empty relative reference, with the capacity of an empty std::string.
     uri() noexcept = default;
 
     /// Parses `text` against `g`, as uripp::parse does, and copies it: one allocation.
     [[nodiscard]] static auto parse(
         std::string_view text, grammar g = grammar::uri_reference, parse_options options = {}) -> result<uri>;
+
+    /// The value of the path and the query of `view`, and nothing else; `view` need not outlive the call. A path that
+    /// starts with "//" gets "/." in front, so that it is not read as an authority: "//evil.com/x?q" gives
+    /// "/.//evil.com/x?q". Fails with result_too_long when that makes the text longer than max_length. One allocation,
+    /// for a capacity about the length.
+    [[nodiscard]] static auto from_origin_form(origin_form_view view) -> result<uri>;
 
     /// A copy of the text of `view`, whose components it takes without parsing again: one allocation.
     explicit uri(uri_view view) : uri_base{detail::access::offsets_of(view)}, m_text{view.text()} {}
@@ -79,9 +88,35 @@ public:
 
     [[nodiscard]] auto text() const noexcept -> std::string_view { return m_text; }
 
+    /// The text followed by a NUL; the text itself holds no NUL.
+    [[nodiscard]] auto c_str() const noexcept -> const char* { return m_text.c_str(); }
+
     [[nodiscard]] auto view() const noexcept -> uri_view {
         return detail::access::construct<uri_view>(text(), offsets(*this));
     }
+
+    /// @name Capacity
+    ///@{
+
+    /// The longest text the value holds without allocating, not counting the NUL after it; at least the capacity of
+    /// a short std::string.
+    [[nodiscard]] auto capacity() const noexcept -> std::size_t { return m_text.capacity(); }
+
+    /// Makes capacity() at least `n`, allocating once when it is less; the text stays as it is. Fails with
+    /// result_too_long, without allocating, when `n` is above max_length.
+    [[nodiscard]] auto reserve(std::size_t n) -> result<void>;
+
+    /// Makes the value the empty reference, keeping its capacity.
+    auto clear() noexcept -> void { reset(); }
+
+    /// Exchanges the texts and the components of two values, without allocating. The string_views, views and
+    /// iterators of both are invalid afterwards, since a short text lives inside its value; a proxy still refers to
+    /// the value it was taken from, and reads what that value now holds.
+    auto swap(uri& other) noexcept -> void;
+
+    friend auto swap(uri& a, uri& b) noexcept -> void { a.swap(b); }
+
+    ///@}
 
     /// Whether the texts are equal byte for byte.
     friend auto operator==(const uri& a, const uri& b) noexcept -> bool { return a.view() == b.view(); }
@@ -114,6 +149,15 @@ public:
         remove([](detail::uri_parts& parts) -> void { parts.scheme.reset(); });
     }
 
+    /// Removes the scheme and the authority, keeping the path, the query and the fragment: "http://h/a?q" becomes
+    /// "/a?q", and "http://h//a" becomes "/.//a".
+    auto remove_origin() noexcept -> void {
+        remove([](detail::uri_parts& parts) -> void {
+            parts.scheme.reset();
+            remove_authority_part(parts);
+        });
+    }
+
     /// @name Authority
     /// Setting a component of the authority creates an authority when there is none, with an empty host.
     ///@{
@@ -121,15 +165,7 @@ public:
     /// The userinfo and the port that `authority` lacks are removed.
     [[nodiscard]] auto set_authority(std::string_view authority) -> result<void>;
 
-    auto remove_authority() noexcept -> void {
-        remove([](detail::uri_parts& parts) -> void {
-            parts.has_authority = false;
-            parts.user.reset();
-            parts.password.reset();
-            parts.host = detail::piece{};
-            parts.port.reset();
-        });
-    }
+    auto remove_authority() noexcept -> void { remove(remove_authority_part); }
 
     /// The user is the part before the first ':', and the password the part after it, if there is one.
     [[nodiscard]] auto set_userinfo(std::string_view userinfo) -> result<void> {
@@ -189,22 +225,26 @@ public:
     /// A host name, or an IP literal in brackets. Its kind is that of the text, as parsing decides it.
     [[nodiscard]] auto set_host(std::string_view host) -> result<void> {
         return set_validated(detail::component::host, host,
-            [host](detail::uri_parts& parts) -> void { set_host_part(parts, detail::piece{host}); });
+            [host](detail::uri_parts& parts) -> void { set_host_part(parts, {detail::piece{host}}); });
     }
 
     /// Sets the host to the host name `host`, encoded by host_name_chars. A byte that decoded_host() refuses, a
     /// control byte, a space, DEL or one of "/\?#@:[]%", is delimiter_in_decoded_host. An IP address is set with
-    /// set_host_ipv4, set_host_ipv6 or set_host.
-    [[nodiscard]] auto set_decoded_host(std::string_view host) -> result<void> {
-        for (const char c : host) {
-            if (detail::is_forbidden_in_decoded_host(c)) {
-                return std::unexpected{error::delimiter_in_decoded_host};
-            }
-        }
-        return edit([host](detail::uri_parts& parts) -> void {
-            set_host_part(parts, detail::piece::encoded(host, host_name_chars, false));
-        });
-    }
+    /// set_decoded_host_address, set_host_ipv4, set_host_ipv6 or set_host.
+    [[nodiscard]] auto set_decoded_host(std::string_view host) -> result<void>;
+
+    /// Sets the host from address text without brackets: IPv6 text gets brackets and stays as it is written, so
+    /// "2001:DB8::1" gives "[2001:DB8::1]"; IPv4 text is the host as it is; any other text is a host name, which
+    /// must be unreserved and sub-delims characters and valid "%XX", so "[::1]" is invalid_character. IPvFuture is
+    /// not recognized: "va.gov" and "v1.x" are host names; set_host_ipvfuture sets one.
+    [[nodiscard]] auto set_host_address(std::string_view address) -> result<void>;
+
+    /// As set_host_address, with a host name encoded as set_decoded_host encodes it.
+    [[nodiscard]] auto set_decoded_host_address(std::string_view address) -> result<void>;
+
+    /// Sets the host to the IPvFuture `address`, without brackets, such as "v1.x"; the 'v' may be either case. Text
+    /// that is no IPvFuture is invalid_ip_literal.
+    [[nodiscard]] auto set_host_ipvfuture(std::string_view address) -> result<void>;
 
     /// Sets the host to the dotted decimal of `address`.
     [[nodiscard]] auto set_host_ipv4(const ipv4_address& address) -> result<void>;
@@ -335,9 +375,24 @@ private:
     static auto set_userinfo_part(detail::uri_parts& parts, std::string_view userinfo, const MakePiece& make) noexcept
         -> void;
 
-    static auto set_host_part(detail::uri_parts& parts, const detail::piece& host) noexcept -> void {
+    static auto set_host_part(detail::uri_parts& parts, const detail::piece_list& host) noexcept -> void {
         parts.has_authority = true;
         parts.host = host;
+    }
+
+    /// Sets the host to '[', `address` and ']', without copying `address`.
+    [[nodiscard]] auto set_host_in_brackets(std::string_view address) -> result<void> {
+        return edit([address](detail::uri_parts& parts) -> void {
+            set_host_part(parts, {detail::piece{"["}, detail::piece{address}, detail::piece{"]"}});
+        });
+    }
+
+    static auto remove_authority_part(detail::uri_parts& parts) noexcept -> void {
+        parts.has_authority = false;
+        parts.user.reset();
+        parts.password.reset();
+        parts.host = {};
+        parts.port.reset();
     }
 
     static auto set_port_part(detail::uri_parts& parts, const detail::piece& port) noexcept -> void {

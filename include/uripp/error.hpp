@@ -23,7 +23,7 @@ enum class error : std::uint8_t {
     /// The input of a parse is longer than its maximum input length: the smaller of
     /// parse_options::max_input_length and max_length.
     input_too_long = 1,
-    /// The result of an operation would be longer than max_length.
+    /// The result of an operation, or the capacity reserved for a URI value, would be longer than max_length.
     result_too_long,
     invalid_character,
     /// A '%' not followed by two hexadecimal digits.
@@ -32,9 +32,10 @@ enum class error : std::uint8_t {
     missing_scheme,
     /// A relative reference with a scheme.
     scheme_not_allowed,
-    /// An absolute URI with a fragment.
+    /// An absolute URI or an origin-form with a fragment.
     fragment_not_allowed,
-    /// After '[', neither an IPv6 address nor an IPvFuture, or no ']'.
+    /// After '[', neither an IPv6 address nor an IPvFuture, or no ']'; an address text parsed alone that is not a
+    /// valid IPv4 or IPv6 address; or IPvFuture text given to set a host that is not a valid IPvFuture.
     invalid_ip_literal,
     /// A port with a byte other than a digit.
     invalid_port,
@@ -48,6 +49,10 @@ enum class error : std::uint8_t {
     too_many_params,
     /// A base of reference resolution without a scheme.
     base_not_uri,
+    /// An origin-form that is empty or does not start with '/'.
+    missing_leading_slash,
+    /// A caller's buffer shorter than the encoded or decoded result.
+    no_space,
 };
 
 template <class T> using result = std::expected<T, error>;

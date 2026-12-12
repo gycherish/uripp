@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <vector>
 
 namespace {
 
@@ -129,29 +130,53 @@ TEST(detail_authority, split_authority_gives_the_ranges_of_the_parts) {
     EXPECT_EQ(split("").host, range(0, 0));
 }
 
+/// Splits `authority`, which has no '/', '?' or '#', and parses it in a URI: both must fail alike, or give the same
+/// parts. Whether it split.
+auto split_agrees_with_parsing(std::string_view authority) -> bool {
+    SCOPED_TRACE(authority);
+    const std::string text = "s://" + std::string{authority} + "/p";
+    const auto table = parse_offsets(text);
+    const auto parts = uripp::detail::split_authority(authority);
+    EXPECT_EQ(error_of(parts), error_of(table));
+    if (!table || !parts) {
+        return false;
+    }
+    const auto shifted = [](const auto& range) -> std::optional<text_range> {
+        return text_range{.begin = range.begin + 4, .end = range.end + 4};
+    };
+    const auto expected = [&](component c) -> std::optional<text_range> {
+        if (!table->has(c, text.size())) {
+            return std::nullopt;
+        }
+        return table->range(c, text.size());
+    };
+    EXPECT_EQ(parts->user.and_then(shifted), expected(component::user));
+    EXPECT_EQ(parts->password.and_then(shifted), expected(component::password));
+    EXPECT_EQ(shifted(parts->host), expected(component::host));
+    EXPECT_EQ(parts->port.and_then(shifted), expected(component::port));
+    return true;
+}
+
 TEST(detail_authority, split_authority_agrees_with_parsing) {
-    using uripp::detail::split_authority;
     for (const std::string_view authority :
         {"", "h", "u@h", "u:p@h", ":@", "h:", "h:8", "[::1]", "u:p:q@[v1.x]:1", "1.2.3.4:80", "%41@%42"}) {
-        const std::string text = "s://" + std::string{authority} + "/p";
-        const auto table = parse_offsets(text);
-        const auto parts = split_authority(authority);
-        ASSERT_TRUE(table.has_value() && parts.has_value()) << authority;
-        const auto shifted = [](const auto& range) -> std::optional<text_range> {
-            return text_range{.begin = range.begin + 4, .end = range.end + 4};
-        };
-        const auto expected = [&](component c) -> std::optional<text_range> {
-            if (!table->has(c, text.size())) {
-                return std::nullopt;
-            }
-            return table->range(c, text.size());
-        };
-        SCOPED_TRACE(authority);
-        EXPECT_EQ(parts->user.and_then(shifted), expected(component::user));
-        EXPECT_EQ(parts->password.and_then(shifted), expected(component::password));
-        EXPECT_EQ(shifted(parts->host), expected(component::host));
-        EXPECT_EQ(parts->port.and_then(shifted), expected(component::port));
+        EXPECT_TRUE(split_agrees_with_parsing(authority)) << authority;
     }
+}
+
+TEST(detail_authority, split_authority_agrees_with_parsing_on_generated_values) {
+    std::vector<std::string> tokens;
+    for (const char c : std::string_view{"u:@h[]1v.%2F "}) {
+        tokens.emplace_back(1, c);
+    }
+    tokens.emplace_back("::1");
+    std::size_t splits = 0;
+    for (const std::string& authority : uripp_test::random_texts(tokens, 8, 30'000)) {
+        if (split_agrees_with_parsing(authority)) {
+            ++splits;
+        }
+    }
+    EXPECT_GT(splits, 1000U);
 }
 
 TEST(detail_authority, split_authority_fails_as_validation_does) {

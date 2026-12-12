@@ -12,15 +12,17 @@
 namespace uripp::detail {
 
 /// The components of a URI reference to assemble. Each piece must write text of the syntax of its component: text
-/// pieces are validated, encoded pieces are made so by their character set. Without an authority, user, password
-/// and port are empty and the host is empty; with a password there is a user.
+/// pieces are validated, encoded pieces are made so by their character set, and generated pieces by the first pass
+/// of their proxy. Without an authority, user, password and port are missing and the host writes nothing; with a
+/// password there is a user.
 struct uri_parts {
     std::optional<piece> scheme{};
     bool has_authority{};
     /// There is a userinfo exactly when there is a user.
     std::optional<piece> user{};
     std::optional<piece> password{};
-    piece host{};
+    /// An IP literal set from address text is three pieces, '[', the text and ']', so that the text is not copied.
+    piece_list host{};
     std::optional<piece> port{};
     /// Without the prefix that the assembly adds.
     piece_list path{};
@@ -48,7 +50,8 @@ struct layout_item {
 /// Empty pieces are left out.
 class layout {
 public:
-    static constexpr std::size_t capacity = 32;
+    /// 13 single items, and the pieces of the host, the path and the query.
+    static constexpr std::size_t capacity = 13 + (3 * piece_list::capacity);
 
     constexpr explicit layout(const uri_parts& parts) noexcept;
 
@@ -66,6 +69,8 @@ public:
 
 private:
     constexpr auto add(const piece& p) noexcept -> text_range;
+
+    constexpr auto add(const piece_list& list) noexcept -> text_range;
 
     constexpr auto mark(component c, const text_range& range) noexcept -> void { m_extents[extent_index(c)] = range; }
 

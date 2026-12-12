@@ -28,9 +28,11 @@ static_assert(ends_constant_evaluation<uripp::error::port_out_of_range>);
 static_assert(ends_constant_evaluation<uripp::error::delimiter_in_decoded_host>);
 static_assert(ends_constant_evaluation<uripp::error::too_many_params>);
 static_assert(ends_constant_evaluation<uripp::error::base_not_uri>);
+static_assert(ends_constant_evaluation<uripp::error::missing_leading_slash>);
+static_assert(ends_constant_evaluation<uripp::error::no_space>);
 
 TEST(detail_literal, uri_literal_failed_returns_at_run_time) {
-    for (int i = 1; i <= 14; ++i) {
+    for (int i = 1; i <= 16; ++i) {
         uripp::detail::uri_literal_failed(static_cast<uripp::error>(i));
     }
 }

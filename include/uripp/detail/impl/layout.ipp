@@ -8,7 +8,7 @@
 namespace uripp::detail {
 
 template <class Uri> constexpr auto parts_of(const Uri& uri) noexcept -> uri_parts {
-    uri_parts parts{.has_authority = uri.has_authority(), .host = piece{uri.host()}, .path = {piece{uri.path()}}};
+    uri_parts parts{.has_authority = uri.has_authority(), .host = {piece{uri.host()}}, .path = {piece{uri.path()}}};
     if (uri.has_scheme()) {
         parts.scheme = piece{uri.scheme()};
     }
@@ -72,17 +72,11 @@ constexpr layout::layout(const uri_parts& parts) noexcept {
     // The prefix is part of the path, as it is of the original form of the path.
     const std::size_t path_begin = m_length;
     add(piece{legality_prefix(parts.scheme.has_value(), parts.has_authority, parts.path.head())});
-    for (const piece& p : parts.path) {
-        add(p);
-    }
+    add(parts.path);
     mark(component::path, text_range{.begin = path_begin, .end = m_length});
     if (parts.query) {
         add(piece{"?"});
-        const std::size_t query_begin = m_length;
-        for (const piece& p : *parts.query) {
-            add(p);
-        }
-        mark(component::query, text_range{.begin = query_begin, .end = m_length});
+        mark(component::query, add(*parts.query));
     }
     if (parts.fragment) {
         add(piece{"#"});
@@ -106,6 +100,14 @@ constexpr auto layout::add(const piece& p) noexcept -> text_range {
         }
     }
     return text_range{.begin = at, .end = m_length};
+}
+
+constexpr auto layout::add(const piece_list& list) noexcept -> text_range {
+    const std::size_t begin = m_length;
+    for (const piece& p : list) {
+        add(p);
+    }
+    return text_range{.begin = begin, .end = m_length};
 }
 
 } // namespace uripp::detail

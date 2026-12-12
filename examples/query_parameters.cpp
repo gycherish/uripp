@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <format>
 #include <iostream>
+#include <optional>
 #include <string_view>
 #include <system_error>
 
@@ -90,6 +91,18 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     const std::size_t erased = single->params().erase("a");
     std::cout << std::format("erased {} parameters: {}\n", erased, *single);
     if (erased != 2 || single->text() != "https://example.com/#top") {
+        std::cout << std::format("unexpected text: {}\n", *single);
+        return 1;
+    }
+
+    // A group of parameters is appended in one edit; std::nullopt writes a key without '='.
+    const auto appended = single->params().append({{"sort", "date"}, {"desc", std::nullopt}});
+    if (!appended) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(appended.error()).message());
+        return 1;
+    }
+    std::cout << std::format("group appended: {}\n", *single);
+    if (single->text() != "https://example.com/?sort=date&desc#top") {
         std::cout << std::format("unexpected text: {}\n", *single);
         return 1;
     }

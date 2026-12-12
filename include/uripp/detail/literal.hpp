@@ -23,6 +23,8 @@ inline auto uri_literal_port_out_of_range() noexcept -> void {}
 inline auto uri_literal_delimiter_in_decoded_host() noexcept -> void {}
 inline auto uri_literal_too_many_params() noexcept -> void {}
 inline auto uri_literal_base_not_uri() noexcept -> void {}
+inline auto uri_literal_missing_leading_slash() noexcept -> void {}
+inline auto uri_literal_no_space() noexcept -> void {}
 
 constexpr auto uri_literal_failed(error e) noexcept -> void {
     switch (e) {
@@ -67,6 +69,12 @@ constexpr auto uri_literal_failed(error e) noexcept -> void {
         return;
     case error::base_not_uri:
         uri_literal_base_not_uri();
+        return;
+    case error::missing_leading_slash:
+        uri_literal_missing_leading_slash();
+        return;
+    case error::no_space:
+        uri_literal_no_space();
         return;
     }
 }

@@ -45,18 +45,33 @@ constexpr auto decode_at(std::string_view text, std::size_t pos, bool plus_as_sp
     return {.value = c, .next = pos + 1, .from_percent = false};
 }
 
-inline auto decode_valid(std::string_view text, bool plus_as_space) -> std::string {
-    std::size_t length = 0;
-    for (std::size_t pos = 0; pos < text.size(); ++length) {
-        pos = decode_at(text, pos, false).next;
+constexpr auto measure_decoded(std::string_view text) noexcept -> decoded_measure {
+    decoded_measure measure{.length = 0, .valid = true};
+    for (std::size_t pos = 0; pos < text.size(); ++measure.length) {
+        const decoded_byte step = decode_at(text, pos, false);
+        if (is_invalid_percent(step)) {
+            measure.valid = false;
+        }
+        pos = step.next;
     }
-    std::string out(length, '\0');
-    std::size_t written = 0;
+    return measure;
+}
+
+constexpr auto decode_into(char* out, std::string_view text, bool plus_as_space) noexcept -> char* {
     for (std::size_t pos = 0; pos < text.size();) {
-        const decoded_byte decoded = decode_at(text, pos, plus_as_space);
-        out[written++] = decoded.value;
-        pos = decoded.next;
+        const decoded_byte step = decode_at(text, pos, plus_as_space);
+        *out++ = step.value;
+        pos = step.next;
     }
+    return out;
+}
+
+inline auto decode_valid(std::string_view text, bool plus_as_space) -> std::string {
+    const decoded_measure measure = measure_decoded(text);
+    assert(measure.valid);
+    std::string out(measure.length, '\0');
+    [[maybe_unused]] const char* const end = decode_into(out.data(), text, plus_as_space);
+    assert(end == out.data() + out.size());
     return out;
 }
 
@@ -69,6 +84,9 @@ constexpr auto decoded_equals(
             return false;
         }
         const decoded_byte decoded = decode_at(text, pos, plus_as_space);
+        if (is_invalid_percent(decoded)) {
+            return false;
+        }
         char a = decoded.value;
         char b = bytes[k];
         if (ignore_case) {
@@ -143,6 +161,15 @@ constexpr auto encoding_of(char c, const charset& allowed, bool space_as_plus) n
     return byte_encoding::literal;
 }
 
+constexpr auto saturating_encoded_length(std::size_t size, std::size_t percent) noexcept -> std::size_t {
+    // Each "%XX" adds two bytes to the one it encodes.
+    constexpr std::size_t largest = std::numeric_limits<std::size_t>::max();
+    if (percent > (largest - size) / 2) {
+        return largest;
+    }
+    return size + (2 * percent);
+}
+
 constexpr auto encoded_length(std::string_view bytes, const charset& allowed, bool space_as_plus) noexcept
     -> std::size_t {
     std::size_t percent = 0;
@@ -151,13 +178,7 @@ constexpr auto encoded_length(std::string_view bytes, const charset& allowed, bo
             ++percent;
         }
     }
-    // Each "%XX" adds two bytes to the one it encodes.
-    constexpr std::size_t largest = std::numeric_limits<std::size_t>::max();
-    const std::size_t size = bytes.size();
-    if (percent > (largest - size) / 2) {
-        return largest;
-    }
-    return size + (2 * percent);
+    return saturating_encoded_length(bytes.size(), percent);
 }
 
 constexpr auto encode_into(char* out, std::string_view bytes, const charset& allowed, bool space_as_plus) noexcept

@@ -35,6 +35,8 @@ constexpr std::array all_errors{
     error::delimiter_in_decoded_host,
     error::too_many_params,
     error::base_not_uri,
+    error::missing_leading_slash,
+    error::no_space,
 };
 
 auto message_of(error e) -> std::string { return make_error_code(e).message(); }
@@ -46,10 +48,11 @@ TEST(error, max_length_is_two_to_the_thirty_first_minus_one) {
     EXPECT_GE(uripp::max_length, 8'000'000U);
 }
 
-TEST(error, fourteen_errors_numbered_in_order_from_one) {
+TEST(error, sixteen_errors_numbered_in_order_from_one) {
     static_assert(std::is_enum_v<error> && !std::is_convertible_v<error, int>);
     static_assert(std::is_same_v<std::underlying_type_t<error>, std::uint8_t>);
     static_assert(sizeof(error) == 1);
+    static_assert(all_errors.size() == 16);
     for (std::size_t i = 0; i < all_errors.size(); ++i) {
         EXPECT_EQ(static_cast<std::size_t>(all_errors[i]), i + 1);
     }
@@ -107,10 +110,19 @@ TEST(error, the_two_length_errors_differ) {
     EXPECT_EQ(message_of(error::result_too_long), "the result is longer than the maximum length");
 }
 
+TEST(error, the_errors_of_the_origin_form) {
+    EXPECT_EQ(message_of(error::missing_leading_slash), "the origin-form does not start with '/'");
+    EXPECT_EQ(message_of(error::fragment_not_allowed), "an absolute URI or an origin-form cannot have a fragment");
+}
+
+TEST(error, the_error_of_a_short_buffer) {
+    EXPECT_EQ(message_of(error::no_space), "the buffer is too small for the result");
+}
+
 TEST(error, the_message_of_a_value_that_is_no_error) {
     const std::error_category& category = uripp::uri_error_category();
     EXPECT_EQ(category.message(0), "unknown error");
-    EXPECT_EQ(category.message(15), "unknown error");
+    EXPECT_EQ(category.message(17), "unknown error");
     EXPECT_EQ(category.message(-1), "unknown error");
     EXPECT_EQ(category.message(255), "unknown error");
     // Values beyond the underlying type do not wrap around onto an error.
@@ -120,6 +132,7 @@ TEST(error, the_message_of_a_value_that_is_no_error) {
     EXPECT_EQ(category.message(2'147'483'647), "unknown error");
     EXPECT_EQ(std::error_code(257, category).message(), "unknown error");
     EXPECT_EQ(category.message(1), message_of(error::input_too_long));
+    EXPECT_EQ(category.message(16), message_of(error::no_space));
 }
 
 TEST(error, the_category_is_one_object) {

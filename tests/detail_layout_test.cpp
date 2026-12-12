@@ -73,7 +73,7 @@ TEST(detail_layout, parts_of_refers_to_the_components_in_the_text) {
     EXPECT_TRUE(parts.has_authority);
     EXPECT_EQ(range_in(text, parts.user), (text_range{.begin = 4, .end = 5}));
     EXPECT_EQ(range_in(text, parts.password), (text_range{.begin = 6, .end = 7}));
-    EXPECT_EQ(range_in(text, parts.host), (text_range{.begin = 8, .end = 9}));
+    EXPECT_EQ(ranges_in(text, parts.host), (std::vector<text_range>{{.begin = 8, .end = 9}}));
     EXPECT_EQ(range_in(text, parts.port), (text_range{.begin = 10, .end = 11}));
     EXPECT_EQ(ranges_in(text, parts.path), (std::vector<text_range>{{.begin = 11, .end = 13}}));
     EXPECT_TRUE(parts.query.has_value());
@@ -120,7 +120,7 @@ TEST(detail_layout, extents_of_places_each_component_that_exists) {
 TEST(detail_layout, places_each_piece_after_the_one_before) {
     const uri_parts parts{.scheme = piece{"s"},
         .has_authority = true,
-        .host = piece{"h"},
+        .host = {piece{"h"}},
         .path = {piece{"a"}, piece{"b"}},
         .query = piece_list{piece{"q"}}};
     const layout plan{parts};
@@ -150,6 +150,24 @@ TEST(detail_layout, leaves_out_empty_pieces_but_places_empty_components) {
     std::string out(plan.length(), '?');
     plan.write(out.data());
     EXPECT_EQ(out, "//@/a#");
+}
+
+TEST(detail_layout, places_a_host_of_several_pieces) {
+    const uri_parts parts{.scheme = piece{"s"},
+        .has_authority = true,
+        .host = {piece{"["}, piece{"v1.x"}, piece{"]"}},
+        .port = piece{"8"}};
+    const layout plan{parts};
+    EXPECT_EQ(items_of(plan),
+        (std::vector<std::pair<std::string_view, std::size_t>>{
+            {"s", 0}, {":", 1}, {"//", 2}, {"[", 4}, {"v1.x", 5}, {"]", 9}, {":", 10}, {"8", 11}}));
+    EXPECT_EQ(plan.extents(),
+        extents({{component::scheme, {.begin = 0, .end = 1}}, {component::authority, {.begin = 4, .end = 12}},
+            {component::host, {.begin = 4, .end = 10}}, {component::port, {.begin = 11, .end = 12}},
+            {component::path, {.begin = 12, .end = 12}}}));
+    std::string out(plan.length(), '?');
+    plan.write(out.data());
+    EXPECT_EQ(out, "s://[v1.x]:8");
 }
 
 } // namespace

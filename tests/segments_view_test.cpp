@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "uripp/detail/access.hpp"
 #include "uripp/segments_view.hpp"
 
@@ -26,12 +27,113 @@ auto segments_of(std::string_view path) -> std::vector<std::string_view> {
     return {view.begin(), view.end()};
 }
 
-TEST(segments_view, models_a_borrowed_forward_view) {
-    static_assert(std::ranges::forward_range<segments_view>);
+/// Where each segment is in `path`, as offset and size, so that equal texts at different places differ.
+auto positions(std::string_view path, const std::vector<std::string_view>& segments)
+    -> std::vector<std::pair<std::size_t, std::size_t>> {
+    std::vector<std::pair<std::size_t, std::size_t>> out;
+    out.reserve(segments.size());
+    for (const std::string_view segment : segments) {
+        out.emplace_back(static_cast<std::size_t>(segment.data() - path.data()), segment.size());
+    }
+    return out;
+}
+
+TEST(segments_view, models_a_borrowed_bidirectional_common_view) {
+    static_assert(std::ranges::bidirectional_range<segments_view>);
+    static_assert(std::ranges::common_range<segments_view>);
     static_assert(std::ranges::borrowed_range<segments_view>);
     static_assert(std::ranges::view<segments_view>);
-    static_assert(std::forward_iterator<segments_view::iterator>);
+    static_assert(std::bidirectional_iterator<segments_view::iterator>);
+    static_assert(!std::random_access_iterator<segments_view::iterator>);
     static_assert(std::same_as<std::ranges::range_reference_t<segments_view>, std::string_view>);
+    static_assert(std::ranges::bidirectional_range<decltype(segments_view{}.decoded())>);
+}
+
+TEST(segments_view, backward_iteration_reverses_forward_iteration) {
+    std::size_t paths = 0;
+    for (const std::string& path : uripp_test::all_texts("a/.", 7)) {
+        SCOPED_TRACE(path);
+        const segments_view view = path_view(path);
+        std::vector<std::string_view> backward = uripp_test::walked_backward(view);
+        std::ranges::reverse(backward);
+        EXPECT_EQ(positions(path, backward), positions(path, segments_of(path)));
+        ++paths;
+    }
+    EXPECT_EQ(paths, 3280U);
+}
+
+TEST(segments_view, backward_iteration_stops_at_the_start_of_the_path) {
+    // A path in the middle of a text after a byte other than '/', as the path of "s:a//b" is: the step back from the
+    // first segment must stop at the start of the path, as no separator precedes it.
+    constexpr std::string_view text = "s:a//b?q";
+    const std::string_view path = text.substr(2, 4);
+    const segments_view view = path_view(path);
+    EXPECT_EQ(positions(text, uripp_test::walked_backward(view)),
+        (std::vector<std::pair<std::size_t, std::size_t>>{{5, 1}, {4, 0}, {2, 1}}));
+}
+
+TEST(segments_view, decrement_steps_back_one_segment) {
+    constexpr std::string_view path = "/a//bc";
+    const segments_view view = path_view(path);
+    auto it = view.end();
+    const auto old = it--;
+    EXPECT_EQ(old, view.end());
+    EXPECT_EQ(*it, "bc");
+    EXPECT_EQ(it->data(), path.data() + 4);
+    --it;
+    EXPECT_TRUE(it->empty());
+    EXPECT_EQ(it->data(), path.data() + 3);
+    EXPECT_EQ(*--it, "a");
+    EXPECT_EQ(it, view.begin());
+    EXPECT_EQ(*std::ranges::prev(view.end(), 2), "");
+    EXPECT_EQ(++std::ranges::prev(view.end()), view.end());
+}
+
+TEST(segments_view, front_and_back_are_the_first_and_last_segments) {
+    const auto ends = [](std::string_view path) -> std::pair<std::size_t, std::size_t> {
+        const segments_view view = path_view(path);
+        return {static_cast<std::size_t>(view.front().data() - path.data()),
+            static_cast<std::size_t>(view.back().data() - path.data())};
+    };
+    EXPECT_EQ(path_view("/a/b/").front(), "a");
+    EXPECT_EQ(path_view("/a/b/").back(), "");
+    EXPECT_EQ(ends("/a/b/"), (std::pair<std::size_t, std::size_t>{1, 5}));
+    EXPECT_EQ(path_view("a//b").front(), "a");
+    EXPECT_EQ(path_view("a//b").back(), "b");
+    EXPECT_EQ(path_view("//a").front(), "");
+    EXPECT_EQ(path_view("//a").back(), "a");
+    EXPECT_EQ(ends("//a"), (std::pair<std::size_t, std::size_t>{1, 2}));
+    EXPECT_EQ(path_view("//").back(), "");
+    EXPECT_EQ(ends("//"), (std::pair<std::size_t, std::size_t>{1, 2}));
+    EXPECT_EQ(path_view("a").front(), "a");
+    EXPECT_EQ(path_view("a").back(), "a");
+    EXPECT_EQ(path_view("/dir/file.txt").back(), "file.txt");
+
+    for (const std::string& path : uripp_test::all_texts("a/", 6)) {
+        const segments_view view = path_view(path);
+        if (view.empty()) {
+            continue;
+        }
+        const std::vector<std::string_view> all = segments_of(path);
+        EXPECT_EQ(positions(path, {view.front(), view.back()}), positions(path, {all.front(), all.back()})) << path;
+    }
+}
+
+TEST(segments_view, standard_algorithms_walk_backwards) {
+    const segments_view view = path_view("/dir/file%20name.txt");
+    EXPECT_EQ(view.decoded().back(), "file name.txt");
+    EXPECT_EQ(view.decoded().front(), "dir");
+    std::vector<std::string_view> reversed;
+    for (const std::string_view segment : view | std::views::reverse) {
+        reversed.push_back(segment);
+    }
+    EXPECT_EQ(reversed, (std::vector<std::string_view>{"file%20name.txt", "dir"}));
+
+    constexpr std::string_view path = "a/b/a/c";
+    const segments_view repeated = path_view(path);
+    const auto last_a = std::ranges::find_last(repeated, "a");
+    EXPECT_EQ(last_a.begin()->data(), path.data() + 4);
+    EXPECT_EQ(last_a.end(), repeated.end());
 }
 
 TEST(segments_view, splits_the_path_at_slashes) {

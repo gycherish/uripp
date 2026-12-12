@@ -10,8 +10,11 @@
 #include "uripp/types.hpp"
 
 #include <cstddef>
+#include <initializer_list>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace uripp {
@@ -26,8 +29,9 @@ class uri;
 ///
 /// A value of std::nullopt writes the key alone, without '='; an empty value writes "key=". New parameters are
 /// joined with '&'; the parameters left alone keep their text and their separators. An edit that would leave a single
-/// empty parameter leaves none, as an empty query has no parameters: it returns end(). Erasing the last parameter
-/// removes the query with its '?'; any other edit that leaves the query empty keeps the '?'.
+/// empty parameter leaves none, as an empty query has no parameters: it returns end(). Erasing, and replacing or
+/// assigning with an empty group, removes the query with its '?' when it leaves the query empty; any other edit that
+/// leaves the query empty keeps the '?'.
 class params_ref {
 public:
     using iterator = params_view::iterator;
@@ -48,22 +52,44 @@ public:
     /// @copydoc params_view::find
     [[nodiscard]] auto find(std::string_view key) const noexcept -> iterator { return current().find(key); }
 
-    /// A lazy forward range of the parameters whose decoded key equals `key`, valid until the value changes; `key`
-    /// must outlive the range.
+    /// @copydoc params_view::find_last
+    [[nodiscard]] auto find_last(std::string_view key) const noexcept -> iterator { return current().find_last(key); }
+
+    /// A lazy bidirectional range of the parameters whose decoded key equals `key`, valid until the value changes;
+    /// `key` must outlive the range.
     [[nodiscard]] auto find_all(std::string_view key) const { return current().find_all(key); }
+
+    /// @copydoc params_view::count
+    [[nodiscard]] auto count(std::string_view key) const noexcept -> std::size_t { return current().count(key); }
 
     /// @copydoc params_view::contains
     [[nodiscard]] auto contains(std::string_view key) const noexcept -> bool { return current().contains(key); }
+
+    /// @copydoc params_view::get_or
+    [[nodiscard]] auto get_or(std::string_view key, std::string_view fallback = {}) const -> std::string {
+        return current().get_or(key, fallback);
+    }
 
     /// @copydoc params_view::to_vector()
     [[nodiscard]] auto to_vector() const -> result<std::vector<param_view>> { return current().to_vector(); }
 
     /// @name Editing
-    /// Each `pos` must be an iterator of the query as it is now, end() included, checked by assert. An original key
-    /// must be query characters and valid "%XX" without a separator or '='; an original value, without a separator;
-    /// otherwise invalid_character or invalid_percent_encoding. A decoded key or value is encoded with param_chars,
-    /// without ';' too when it separates, and a space is written '+' with plus_as_space. On failure the value is
-    /// unchanged.
+    /// Each `pos`, `first` and `last` must be an iterator of the query as it is now, end() included, checked by
+    /// assert; `first` must not come after `last`, also checked by assert, and without it the range counts as empty.
+    /// An original key must be query characters and valid "%XX" without a separator or '='; an original value, without
+    /// a separator; otherwise invalid_character or invalid_percent_encoding. A decoded key or value is encoded with
+    /// param_chars, without ';' too when it separates, and a space is written '+' with plus_as_space. On failure the
+    /// value is unchanged.
+    ///
+    /// A group is a std::initializer_list of pairs, as in `{{"a", "1"}, {"b", std::nullopt}}`, or a range in
+    /// contiguous storage of known size, such as a std::vector, a std::array or a std::span, whose elements are
+    /// std::pair<K, V>: K, without its top-level const, is std::string_view, std::basic_string<char> of any
+    /// allocator, const char* or char*, and V is one of those or a std::optional of one. The original forms also take
+    /// a group of param_view, such as the to_vector() of another query. Other ranges do not compile: copy them into a
+    /// std::vector first, as std::ranges::to<std::vector>() does for a std::map. A pointer must not be null and must
+    /// point to a NUL-terminated text. The group is assembled once, and its elements are read twice, so they must not
+    /// change during the call. When an element shares bytes with the value's text, the edit writes into a new buffer,
+    /// which allocates once.
     ///@{
 
     /// Appends a parameter; returns the iterator to it.
@@ -71,8 +97,27 @@ public:
         return insert(end(), key, value);
     }
 
+    /// Appends the parameters of `group`; returns the iterator to the first of them, or end() when the group is empty.
+    [[nodiscard]] auto append(std::initializer_list<std::pair<std::string_view, std::optional<std::string_view>>> group)
+        -> result<iterator> {
+        return insert(end(), group);
+    }
+
+    template <detail::raw_param_group R> [[nodiscard]] auto append(R&& group) -> result<iterator> {
+        return insert_group(end(), group, false);
+    }
+
     [[nodiscard]] auto append_decoded(std::string_view key, std::optional<std::string_view> value) -> result<iterator> {
         return insert_decoded(end(), key, value);
+    }
+
+    [[nodiscard]] auto append_decoded(
+        std::initializer_list<std::pair<std::string_view, std::optional<std::string_view>>> group) -> result<iterator> {
+        return insert_decoded(end(), group);
+    }
+
+    template <detail::param_group R> [[nodiscard]] auto append_decoded(R&& group) -> result<iterator> {
+        return insert_group(end(), group, true);
     }
 
     /// Inserts a parameter before `pos`; returns the iterator to it.
@@ -83,27 +128,107 @@ public:
         });
     }
 
+    /// Inserts the parameters of `group` before `pos`; returns the iterator to the first of them, or `pos` when the
+    /// group is empty.
+    [[nodiscard]] auto insert(iterator pos,
+        std::initializer_list<std::pair<std::string_view, std::optional<std::string_view>>> group) -> result<iterator> {
+        return insert_group(pos, group, false);
+    }
+
+    template <detail::raw_param_group R> [[nodiscard]] auto insert(iterator pos, R&& group) -> result<iterator> {
+        return insert_group(pos, group, false);
+    }
+
     [[nodiscard]] auto insert_decoded(iterator pos, std::string_view key, std::optional<std::string_view> value)
         -> result<iterator> {
         return insert_param(pos, encoded_param(key, value));
+    }
+
+    [[nodiscard]] auto insert_decoded(iterator pos,
+        std::initializer_list<std::pair<std::string_view, std::optional<std::string_view>>> group) -> result<iterator> {
+        return insert_group(pos, group, true);
+    }
+
+    template <detail::param_group R> [[nodiscard]] auto insert_decoded(iterator pos, R&& group) -> result<iterator> {
+        return insert_group(pos, group, true);
     }
 
     /// Replaces the parameter at `pos`, which is not end(); returns the iterator to it.
     [[nodiscard]] auto replace(iterator pos, std::string_view key, std::optional<std::string_view> value)
         -> result<iterator> {
         return original_param(key, value).and_then([this, pos](const detail::piece_list& param) -> result<iterator> {
-            return replace_param(pos, param);
+            return replace_params(pos, next(pos), param);
         });
+    }
+
+    /// Replaces the parameters [first, last) with those of `group`; returns the iterator to the first new parameter.
+    /// An empty group erases them, as erase(first, last) does. When `first` is `last`, an empty group changes nothing
+    /// and gives `last`, and another is inserted before `first`.
+    [[nodiscard]] auto replace(iterator first, iterator last,
+        std::initializer_list<std::pair<std::string_view, std::optional<std::string_view>>> group) -> result<iterator> {
+        return replace_group(first, last, group, false);
+    }
+
+    template <detail::raw_param_group R>
+    [[nodiscard]] auto replace(iterator first, iterator last, R&& group) -> result<iterator> {
+        return replace_group(first, last, group, false);
     }
 
     [[nodiscard]] auto replace_decoded(iterator pos, std::string_view key, std::optional<std::string_view> value)
         -> result<iterator> {
-        return replace_param(pos, encoded_param(key, value));
+        return replace_params(pos, next(pos), encoded_param(key, value));
+    }
+
+    [[nodiscard]] auto replace_decoded(iterator first, iterator last,
+        std::initializer_list<std::pair<std::string_view, std::optional<std::string_view>>> group) -> result<iterator> {
+        return replace_group(first, last, group, true);
+    }
+
+    template <detail::param_group R>
+    [[nodiscard]] auto replace_decoded(iterator first, iterator last, R&& group) -> result<iterator> {
+        return replace_group(first, last, group, true);
+    }
+
+    /// Replaces every parameter with those of `group`; an empty group is clear().
+    [[nodiscard]] auto assign(std::initializer_list<std::pair<std::string_view, std::optional<std::string_view>>> group)
+        -> result<void> {
+        return assign_group(group, false);
+    }
+
+    template <detail::raw_param_group R> [[nodiscard]] auto assign(R&& group) -> result<void> {
+        return assign_group(group, false);
+    }
+
+    [[nodiscard]] auto assign_decoded(
+        std::initializer_list<std::pair<std::string_view, std::optional<std::string_view>>> group) -> result<void> {
+        return assign_group(group, true);
+    }
+
+    template <detail::param_group R> [[nodiscard]] auto assign_decoded(R&& group) -> result<void> {
+        return assign_group(group, true);
+    }
+
+    /// Removes the '=' and the value of the parameter at `pos`, which is not end(), keeping its key text: "a=1"
+    /// becomes "a". Returns the iterator to it; without a value, `pos`, and nothing changes. It never fails and never
+    /// allocates.
+    auto unset(iterator pos) noexcept -> iterator;
+
+    /// Gives the parameter at `pos`, which is not end(), the value `value`, an original form, keeping its key text;
+    /// an empty value still is one, so "a" becomes "a=". Returns the iterator to it. unset removes a value.
+    [[nodiscard]] auto set(iterator pos, std::string_view value) -> result<iterator>;
+
+    /// As set(pos, value), with `value` a decoded form.
+    [[nodiscard]] auto set_decoded(iterator pos, std::string_view value) -> result<iterator> {
+        return set_value(pos, encoded(value));
     }
 
     /// Erases the parameter at `pos`, which is not end(); returns the iterator to the parameter that followed it. It
     /// never fails and never allocates.
-    auto erase(iterator pos) noexcept -> iterator;
+    auto erase(iterator pos) noexcept -> iterator { return erase(pos, next(pos)); }
+
+    /// Erases the parameters [first, last); returns the iterator to the parameter that followed them, which is `last`
+    /// when the range is empty. It never fails and never allocates.
+    auto erase(iterator first, iterator last) noexcept -> iterator;
 
     /// Erases every parameter whose decoded key equals `key`, a decoded byte string, which may refer to the query;
     /// returns how many. It never fails and never allocates.
@@ -134,8 +259,14 @@ private:
 
     [[nodiscard]] auto current() const noexcept -> params_view;
 
-    /// Where the parameter at `pos` starts in the query.
+    /// Precondition: `pos` is not end(), checked by assert.
+    [[nodiscard]] auto next(iterator pos) const noexcept -> iterator;
+
+    /// Where the parameter at `pos` starts in the query; the size of the query for end().
     [[nodiscard]] auto offset_of(iterator pos) const noexcept -> std::size_t;
+
+    /// Whether `first` comes before `last`, which it must not follow, checked by assert.
+    [[nodiscard]] auto precedes(iterator first, iterator last) const noexcept -> bool;
 
     /// The parameter that starts `offset` bytes into the query; end() when none does.
     [[nodiscard]] auto param_at(std::size_t offset) const noexcept -> iterator;
@@ -179,11 +310,30 @@ private:
         return param_pieces(encoded(key), encoded_value(value));
     }
 
-    [[nodiscard]] auto insert_param(iterator pos, const detail::piece_list& param) -> result<iterator>;
+    /// Inserts the parameters that `params` writes, one or more, before `pos`.
+    [[nodiscard]] auto insert_param(iterator pos, const detail::piece_list& params) -> result<iterator>;
 
-    [[nodiscard]] auto replace_param(iterator pos, const detail::piece_list& param) -> result<iterator>;
+    /// Replaces the parameters [first, last), of which there is at least one.
+    [[nodiscard]] auto replace_params(iterator first, iterator last, const detail::piece_list& params)
+        -> result<iterator>;
+
+    /// Replaces what follows the key of the parameter at `pos` with '=' and `value`.
+    [[nodiscard]] auto set_value(iterator pos, const detail::piece& value) -> result<iterator>;
 
     [[nodiscard]] auto set_param(std::string_view key, const std::optional<detail::piece>& value) -> result<iterator>;
+
+    /// Gives edit(piece, count) the generated piece of `group` and the number of its elements; the error of its first
+    /// invalid original form, when not `decoded`.
+    template <class Group, class Edit>
+    [[nodiscard]] auto with_group(Group& group, bool decoded, const Edit& edit) -> result<iterator>;
+
+    template <class Group>
+    [[nodiscard]] auto insert_group(iterator pos, Group& group, bool decoded) -> result<iterator>;
+
+    template <class Group>
+    [[nodiscard]] auto replace_group(iterator first, iterator last, Group& group, bool decoded) -> result<iterator>;
+
+    template <class Group> [[nodiscard]] auto assign_group(Group& group, bool decoded) -> result<void>;
 
     /// Rewrites the query to `query`, removing it when there is none, and returns the parameter that starts `focus`
     /// bytes into it; end() for detail::no_position.

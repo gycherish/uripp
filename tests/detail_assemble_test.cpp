@@ -24,6 +24,7 @@ namespace {
 using uripp::error;
 using uripp::detail::component;
 using uripp::detail::component_extents;
+using uripp::detail::group_generator;
 using uripp::detail::piece;
 using uripp::detail::piece_list;
 using uripp::detail::uri_parts;
@@ -52,7 +53,7 @@ TEST(detail_assemble, assembles_every_combination_of_components) {
                     parts.password = piece{"p"};
                     expected += "u:p@";
                 }
-                parts.host = piece{"h"};
+                parts.host = {piece{"h"}};
                 expected += "h";
                 if ((mask & 8) != 0) {
                     parts.port = piece{"8"};
@@ -88,7 +89,7 @@ TEST(detail_assemble, empty_components_exist) {
         .has_authority = true,
         .user = piece{""},
         .password = piece{""},
-        .host = piece{""},
+        .host = {piece{""}},
         .port = piece{""},
         .path = {},
         .query = piece_list{},
@@ -102,7 +103,7 @@ TEST(detail_assemble, empty_components_exist) {
 TEST(detail_assemble, a_uri_from_parts_takes_their_text) {
     const uri_parts parts{.scheme = piece{"http"},
         .has_authority = true,
-        .host = piece::encoded("\xC3\xA9t\xC3\xA9", uripp::host_name_chars, false),
+        .host = {piece::encoded("\xC3\xA9t\xC3\xA9", uripp::host_name_chars, false)},
         .path = {piece{"a"}, piece{"/"}, piece::encoded("b c", uripp::path_chars, false)},
         .query = piece_list{piece{"x=1"}, piece{"&"}, piece{"y"}}};
     const auto assembled = uripp::detail::assemble(parts);
@@ -174,7 +175,7 @@ TEST(detail_assemble, rewrite_works_in_place_when_it_can) {
     // The kept parts in order, the new ones elsewhere: in place, whether the kept parts move left or right.
     uri_parts parts{.scheme = piece{old.substr(0, 1)},
         .has_authority = true,
-        .host = piece{"longer-host"},
+        .host = {piece{"longer-host"}},
         .path = {piece{old.substr(5, 5)}},
         .query = piece_list{piece{"q"}},
         .fragment = piece{old.substr(17)}};
@@ -204,6 +205,43 @@ TEST(detail_assemble, rewrite_grows_into_a_new_buffer) {
     ASSERT_TRUE(offsets.has_value());
     EXPECT_EQ(text, "s:" + path);
     EXPECT_GE(text.capacity(), capacity + (capacity / 2));
+}
+
+TEST(detail_assemble, rewrite_writes_a_generated_piece_in_place_only_when_it_reads_no_text) {
+    std::string text = "s:/a/b?q";
+    text.reserve(100);
+    const char* const buffer = text.data();
+    const std::string_view old{text};
+    const std::vector<std::string_view> group{"x", "yz"};
+    const group_generator<std::string_view> generator{group.data(), group.size(), uripp::segment_chars, false, false};
+    uri_parts parts{.scheme = piece{old.substr(0, 1)},
+        .path = {piece{"/"}, piece::generated(generator, 4, true), piece{old.substr(2, 2)}},
+        .query = piece_list{piece{old.substr(7)}}};
+    auto offsets = uripp::detail::rewrite(text, parts);
+    ASSERT_TRUE(offsets.has_value());
+    EXPECT_EQ(text, "s:/x/yz/a?q");
+    EXPECT_EQ(text.data(), buffer);
+    EXPECT_EQ(offsets, uripp::detail::parse_offsets(text));
+
+    // A group that reads the text goes into a new buffer, from which it reads the old text.
+    const std::string_view now{text};
+    const std::vector<std::string_view> own{now.substr(5, 2), now.substr(3, 1)};
+    const group_generator<std::string_view> reading{own.data(), own.size(), uripp::segment_chars, false, false};
+    parts = uri_parts{.scheme = piece{now.substr(0, 1)},
+        .path = {piece{"/"}, piece::generated(reading, 4, false)},
+        .query = piece_list{piece{now.substr(10)}}};
+    offsets = uripp::detail::rewrite(text, parts);
+    ASSERT_TRUE(offsets.has_value());
+    EXPECT_EQ(text, "s:/yz/x?q");
+    EXPECT_NE(text.data(), buffer);
+    EXPECT_EQ(offsets, uripp::detail::parse_offsets(text));
+}
+
+TEST(detail_assemble, the_parts_and_the_layout_fit_on_the_stack) {
+    // Both live on the stack of every change; a change to piece_list or to the layout shows here.
+    RecordProperty("sizeof_uri_parts", static_cast<int>(sizeof(uri_parts)));
+    RecordProperty("sizeof_layout", static_cast<int>(sizeof(uripp::detail::layout)));
+    EXPECT_LE(sizeof(uri_parts) + sizeof(uripp::detail::layout), 8192U);
 }
 
 TEST(detail_assemble, a_result_longer_than_max_length_fails_before_writing) {

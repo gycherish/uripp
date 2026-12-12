@@ -73,16 +73,17 @@ private:
 /// The parameters of a query (RFC 3986 section 3.4 read as a list): an empty query has none; otherwise there is one
 /// more parameter than separators, empty ones included, and each splits into key and value at its first '='.
 /// The view and its iterators refer to the URI text, not to the view, and are valid while the text is. Nothing but
-/// to_vector() and the decoded forms allocates. Only the library makes a view of a query, which it has validated:
-/// params() of a URI gives one.
+/// to_vector(), get_or() and the decoded forms allocates. Only the library makes a view of a query, which it has
+/// validated: params() of a URI gives one.
 class params_view {
 public:
     class iterator {
     public:
         using value_type = param_view;
         using difference_type = std::ptrdiff_t;
-        using iterator_concept = std::forward_iterator_tag;
-        /// The elements are values, not references, so only an input iterator in the C++17 sense.
+        using iterator_concept = std::bidirectional_iterator_tag;
+        /// The elements are values, not references, so only an input iterator in the C++17 sense: std::prev and a
+        /// negative std::advance need not work, while --it and std::ranges::prev do.
         using iterator_category = std::input_iterator_tag;
 
         constexpr iterator() noexcept = default;
@@ -97,6 +98,13 @@ public:
         constexpr auto operator++() noexcept -> iterator&;
 
         constexpr auto operator++(int) noexcept -> iterator;
+
+        /// Steps to the previous parameter, scanning left from the separator before this one, or from the end of the
+        /// query at end(), to the separator before that; it takes time linear in the size of that parameter.
+        /// Precondition: the iterator is not begin(), checked by assert; without it, the iterator stays as it is.
+        constexpr auto operator--() noexcept -> iterator&;
+
+        constexpr auto operator--(int) noexcept -> iterator;
 
         friend constexpr auto operator==(const iterator& a, const iterator& b) noexcept -> bool {
             return a.m_begin == b.m_begin;
@@ -148,15 +156,27 @@ public:
     /// The first parameter whose decoded key equals `key`, a decoded byte string; end() when there is none.
     [[nodiscard]] constexpr auto find(std::string_view key) const noexcept -> iterator;
 
-    /// A lazy forward range of the parameters whose decoded key equals `key`; `key` must outlive the range.
+    /// The last parameter whose decoded key equals `key`; end() when there is none. It compares from the end backwards,
+    /// in time linear in the size of the query from that parameter on.
+    [[nodiscard]] constexpr auto find_last(std::string_view key) const noexcept -> iterator;
+
+    /// A lazy bidirectional range of the parameters whose decoded key equals `key`; `key` must outlive the range. It
+    /// caches its begin(), so the variable that holds it cannot be const.
     [[nodiscard]] constexpr auto find_all(std::string_view key) const {
         return std::views::filter(*this, [key, rules = m_rules](const param_view& param) -> bool {
             return detail::param_key_equals(param.key(), key, rules);
         });
     }
 
+    /// The number of parameters whose decoded key equals `key`.
+    [[nodiscard]] constexpr auto count(std::string_view key) const noexcept -> std::size_t;
+
     /// Whether a parameter's decoded key equals `key`.
     [[nodiscard]] constexpr auto contains(std::string_view key) const noexcept -> bool { return find(key) != end(); }
+
+    /// The decoded value of find(key), '+' decoded by the rules; an empty string when that parameter has no value; a
+    /// copy of `fallback`, not decoded, when no key equals `key`. It allocates only the result.
+    [[nodiscard]] auto get_or(std::string_view key, std::string_view fallback = {}) const -> std::string;
 
     /// All the parameters. Fails with too_many_params when there are more than max_params. It counts them first, then
     /// allocates once.

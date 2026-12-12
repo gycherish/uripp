@@ -5,8 +5,10 @@
 
 #include <format>
 #include <iostream>
+#include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std::format or std::cout ends the program
     // A change that can fail returns a result; and_then runs the next change only after a success.
@@ -86,6 +88,58 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     std::cout << std::format("parsed and changed: {}\n", *parsed);
     if (parsed->text() != "http://user@[2001:db8::1]/p?q#f") {
         std::cout << std::format("unexpected text: {}\n", *parsed);
+        return 1;
+    }
+
+    // An address as text: IPv6 gets its brackets and keeps its form, IPv4 is set as it is, anything else is a host
+    // name, even text that looks like IPvFuture.
+    for (const std::string_view address : {"2001:DB8::1", "192.0.2.1", "v2.example.com"}) {
+        const uripp::result<void> set = parsed->set_host_address(address);
+        if (!set) {
+            std::cout << std::format("unexpected error: {}\n", make_error_code(set.error()).message());
+            return 1;
+        }
+        std::cout << std::format("host address {:<15} {} ({})\n", address, *parsed,
+            parsed->host_kind() == uripp::host_kind::name ? "a name" : "an IP address");
+    }
+
+    // A group of segments is assembled once; decoded forms are encoded.
+    const std::vector<std::string> segments{"docs", "a b", "c/d"};
+    const uripp::result<void> assigned = parsed->segments().assign_decoded(segments);
+    if (!assigned) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(assigned.error()).message());
+        return 1;
+    }
+    std::cout << std::format("segments assigned: {}\n", *parsed);
+
+    // Without its scheme and authority, a path that starts with "//" keeps "/." in front, so that it is not read as
+    // an authority.
+    const uripp::result<void> double_slash = parsed->set_path("//evil.com/x");
+    if (!double_slash) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(double_slash.error()).message());
+        return 1;
+    }
+    parsed->remove_origin();
+    std::cout << std::format("origin removed:   {}\n", *parsed);
+    if (parsed->text() != "/.//evil.com/x?q#f" || parsed->has_authority()) {
+        std::cout << std::format("unexpected text: {}\n", *parsed);
+        return 1;
+    }
+
+    // A request target in origin-form becomes a value the same way.
+    const uripp::result<uripp::origin_form_view> target = uripp::parse_origin_form("//evil.com/x?q");
+    if (!target) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(target.error()).message());
+        return 1;
+    }
+    const uripp::result<uripp::uri> from_target = uripp::uri::from_origin_form(*target);
+    if (!from_target) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(from_target.error()).message());
+        return 1;
+    }
+    std::cout << std::format("from origin-form: {} (path {})\n", *from_target, from_target->path());
+    if (from_target->text() != "/.//evil.com/x?q") {
+        std::cout << std::format("unexpected text: {}\n", *from_target);
         return 1;
     }
     return 0;

@@ -65,6 +65,7 @@ struct authority_split {
 
 /// Checks `value` as a whole authority component, so a '/', '?' or '#' is an error of the component it falls in, and
 /// gives where its user, password, host and port are; each optional is empty exactly when its component is missing.
+/// Unlike parse_authority_table it takes a value of any length: the change that sets it limits the result instead.
 constexpr auto split_authority(std::string_view value) noexcept -> result<authority_split>;
 
 } // namespace uripp::detail

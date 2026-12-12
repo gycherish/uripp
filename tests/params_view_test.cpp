@@ -6,9 +6,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <iterator>
 #include <optional>
+#include <ostream>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -41,12 +43,176 @@ auto listed(const params_view& view) -> std::vector<std::string> {
     return out;
 }
 
-TEST(params_view, models_a_borrowed_forward_view) {
-    static_assert(std::ranges::forward_range<params_view>);
+/// Where a parameter and its key and value are in `query`, as offsets and sizes, and whether it has a value.
+struct place {
+    std::size_t text{};
+    std::size_t size{};
+    std::size_t key{};
+    std::size_t key_size{};
+    std::size_t value{};
+    std::size_t value_size{};
+    bool has_value{};
+
+    friend auto operator==(const place& a, const place& b) -> bool = default;
+
+    friend auto operator<<(std::ostream& os, const place& p) -> std::ostream& {
+        return os << "{" << p.text << "+" << p.size << " key " << p.key << "+" << p.key_size << " value " << p.value
+                  << "+" << p.value_size << (p.has_value ? "" : " none") << "}";
+    }
+};
+
+auto places(std::string_view query, const std::vector<uripp::param_view>& params) -> std::vector<place> {
+    const auto at = [query](std::string_view part) -> std::size_t {
+        return static_cast<std::size_t>(part.data() - query.data());
+    };
+    std::vector<place> out;
+    out.reserve(params.size());
+    for (const uripp::param_view& param : params) {
+        out.push_back(place{.text = at(param.text()),
+            .size = param.text().size(),
+            .key = at(param.key()),
+            .key_size = param.key().size(),
+            .value = at(param.value()),
+            .value_size = param.value().size(),
+            .has_value = param.has_value()});
+    }
+    return out;
+}
+
+TEST(params_view, models_a_borrowed_bidirectional_common_view) {
+    static_assert(std::ranges::bidirectional_range<params_view>);
+    static_assert(std::ranges::common_range<params_view>);
     static_assert(std::ranges::borrowed_range<params_view>);
     static_assert(std::ranges::view<params_view>);
-    static_assert(std::forward_iterator<params_view::iterator>);
-    static_assert(std::ranges::forward_range<decltype(params_of("").find_all(""))>);
+    static_assert(std::bidirectional_iterator<params_view::iterator>);
+    static_assert(!std::random_access_iterator<params_view::iterator>);
+    static_assert(std::ranges::bidirectional_range<decltype(params_of("").find_all(""))>);
+}
+
+TEST(params_view, backward_iteration_reverses_forward_iteration) {
+    std::size_t queries = 0;
+    for (const std::string& query : uripp_test::all_texts("a=&;", 6)) {
+        for (const bool semicolon : {false, true}) {
+            SCOPED_TRACE(query + (semicolon ? " with ';'" : ""));
+            const params_view view = params_of(query, {.semicolon_separator = semicolon});
+            std::vector<uripp::param_view> backward = uripp_test::walked_backward(view);
+            std::ranges::reverse(backward);
+            EXPECT_EQ(places(query, backward), places(query, {view.begin(), view.end()}));
+        }
+        ++queries;
+    }
+    EXPECT_EQ(queries, 5461U);
+}
+
+TEST(params_view, backward_iteration_stops_at_the_start_of_the_query) {
+    // A query in the middle of a text after its '?', which is not a separator: the step back from the first parameter
+    // must stop at the start of the query.
+    constexpr std::string_view text = "/p?a=1&b#f";
+    const std::string_view query = text.substr(3, 5);
+    const std::vector<place> backward = places(text, uripp_test::walked_backward(params_of(query)));
+    ASSERT_EQ(backward.size(), 2U);
+    EXPECT_EQ(backward[0], (place{.text = 7, .size = 1, .key = 7, .key_size = 1, .value = 8}));
+    EXPECT_EQ(backward[1],
+        (place{.text = 3, .size = 3, .key = 3, .key_size = 1, .value = 5, .value_size = 1, .has_value = true}));
+}
+
+TEST(params_view, decrement_steps_back_one_parameter) {
+    constexpr std::string_view query = "a==b;c&&d=";
+    const params_view view = params_of(query, {.semicolon_separator = true});
+    auto it = view.end();
+    const auto old = it--;
+    EXPECT_EQ(old, view.end());
+    EXPECT_EQ(it->key(), "d");
+    EXPECT_TRUE(it->has_value() && it->value().empty());
+    --it;
+    EXPECT_TRUE(it->text().empty());
+    EXPECT_EQ(it->text().data(), query.data() + 7);
+    EXPECT_EQ((--it)->text(), "c");
+    EXPECT_EQ((--it)->value(), "=b");
+    EXPECT_EQ(it, view.begin());
+    EXPECT_EQ(std::ranges::prev(view.end(), 3)->text(), "c");
+}
+
+TEST(params_view, find_last_compares_decoded_keys_from_the_end) {
+    constexpr std::string_view query = "a=1&b=2&a=3&a%62=4&ab=5";
+    const params_view view = params_of(query);
+    EXPECT_EQ(view.find_last("a")->text(), "a=3");
+    EXPECT_EQ(view.find_last("a")->text().data(), query.data() + 8);
+    EXPECT_EQ(view.find_last("ab")->value(), "5");
+    EXPECT_EQ(view.find_last("b")->value(), "2");
+    EXPECT_EQ(view.find_last("c"), view.end());
+    EXPECT_EQ(view.find_last(""), view.end());
+    EXPECT_EQ(params_view{}.find_last(""), params_view{}.end());
+
+    const params_view insensitive = params_of("A=1&a=2&B=3", {.case_insensitive_keys = true});
+    EXPECT_EQ(insensitive.find_last("A")->value(), "2");
+    EXPECT_EQ(insensitive.find_last("b")->value(), "3");
+    const params_view form = params_of("a+b=1&a%20b=2&a+b", {.plus_as_space = true});
+    EXPECT_EQ(form.find_last("a b")->text(), "a+b");
+    EXPECT_EQ(form.find_last("a+b"), form.end());
+    const params_view empty_keys = params_of("&x&");
+    EXPECT_EQ(empty_keys.find_last("")->text().data(), empty_keys.find_last("x")->text().data() + 2);
+}
+
+TEST(params_view, count_counts_decoded_keys) {
+    const params_view view = params_of("a=1&b=2&a=3&a%62=4&ab=5&a");
+    EXPECT_EQ(view.count("a"), 3U);
+    EXPECT_EQ(view.count("ab"), 2U);
+    EXPECT_EQ(view.count("c"), 0U);
+    EXPECT_EQ(view.count(""), 0U);
+    EXPECT_EQ(params_of("&").count(""), 2U);
+    EXPECT_EQ(params_view{}.count(""), 0U);
+    EXPECT_EQ(params_of("A=1&a=2", {.case_insensitive_keys = true}).count("a"), 2U);
+    EXPECT_EQ(params_of("a=1;a=2", {.semicolon_separator = true}).count("a"), 2U);
+    EXPECT_EQ(params_of("a=1;a=2").count("a"), 1U);
+}
+
+TEST(params_view, find_last_and_count_agree_with_forward_iteration) {
+    for (const std::string& query : uripp_test::all_texts("ab=&", 6)) {
+        const params_view view = params_of(query);
+        for (const std::string_view key : {"", "a", "b", "ab"}) {
+            SCOPED_TRACE(query + " key " + std::string{key});
+            std::size_t matches = 0;
+            auto last = view.end();
+            for (auto it = view.begin(); it != view.end(); ++it) {
+                if (it->decoded_key() == key) {
+                    ++matches;
+                    last = it;
+                }
+            }
+            EXPECT_EQ(view.count(key), matches);
+            EXPECT_EQ(view.find_last(key), last);
+        }
+    }
+}
+
+TEST(params_view, get_or_gives_the_decoded_value_of_the_first_match) {
+    const params_view view = params_of("a=x%20y+z&a=2&k&e=&p=%41");
+    EXPECT_EQ(view.get_or("a"), "x y+z");
+    EXPECT_EQ(view.get_or("a", "fallback"), "x y+z");
+    EXPECT_EQ(view.get_or("k", "fallback"), ""); // a key without a value
+    EXPECT_EQ(view.get_or("e", "fallback"), ""); // an empty value
+    EXPECT_EQ(view.get_or("p"), "A");
+    EXPECT_EQ(view.get_or("absent"), "");
+    EXPECT_EQ(view.get_or("absent", "%41+"), "%41+"); // the fallback is copied, not decoded
+    EXPECT_EQ(params_view{}.get_or("a", "none"), "none");
+
+    EXPECT_EQ(params_of("q=a+b", {.plus_as_space = true}).get_or("q"), "a b");
+    EXPECT_EQ(params_of("Q=1&q=2", {.case_insensitive_keys = true}).get_or("q"), "1");
+    EXPECT_EQ(params_of("a%62=1&ab=2").get_or("ab"), "1");
+}
+
+TEST(params_view, standard_algorithms_walk_backwards) {
+    const params_view view = params_of("a=1&b=2&a=3&c");
+    std::vector<std::string_view> reversed;
+    for (const uripp::param_view param : view | std::views::reverse) {
+        reversed.push_back(param.text());
+    }
+    EXPECT_EQ(reversed, (std::vector<std::string_view>{"c", "a=3", "b=2", "a=1"}));
+
+    auto matches = view.find_all("a");
+    EXPECT_EQ(matches.back().text(), "a=3");
+    EXPECT_EQ(std::ranges::find_last(view, "b", &uripp::param_view::key).begin()->value(), "2");
 }
 
 TEST(params_view, splits_the_query_at_separators) {

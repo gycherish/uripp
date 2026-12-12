@@ -1,9 +1,10 @@
 #pragma once
 
 #include "uripp/detail/access.hpp"
-#include "uripp/detail/ip_parse.hpp"
+#include "uripp/detail/ascii.hpp"
+#include "uripp/detail/component_reading.hpp"
 #include "uripp/detail/offset_table.hpp"
-#include "uripp/detail/percent.hpp"
+#include "uripp/detail/text_range.hpp"
 #include "uripp/error.hpp"
 #include "uripp/ip_address.hpp"
 #include "uripp/params_view.hpp"
@@ -43,6 +44,14 @@ public:
 
     [[nodiscard]] constexpr auto has_scheme(this const auto& self) noexcept -> bool {
         return exists(self, detail::component::scheme);
+    }
+
+    /// Whether there is a scheme equal to `name` when ASCII letters compare in either case, as "HTTPS" and "https";
+    /// other bytes compare as they are. `name` is not checked: one that is no valid scheme is never equal, the empty
+    /// one included, so has_scheme("") is false even when has_scheme() is true.
+    [[nodiscard]] constexpr auto has_scheme(this const auto& self, std::string_view name) noexcept -> bool {
+        return exists(self, detail::component::scheme) &&
+            detail::ascii_iequals(original(self, detail::component::scheme), name);
     }
 
     /// Whether there is an authority: the reference has "//", as in "file:///etc/hosts", whose authority is empty.
@@ -139,7 +148,8 @@ public:
 
     /// @name Decoded forms
     /// Each "%XX" decoded to one byte; '+' and every other byte unchanged. Each is a new string, empty when the
-    /// component is missing. They never fail: parsing has checked every '%'.
+    /// component is missing. They never fail: parsing has checked every '%'. Not to allocate, give the original form
+    /// to uripp::decode with a buffer, or compare it with uripp::decoded_equals or uripp::decoded_iequals.
     ///@{
 
     [[nodiscard]] auto decoded_userinfo(this const auto& self) -> std::string {
@@ -177,7 +187,9 @@ public:
     /// The number of the port: nothing when the port is missing or empty; otherwise its decimal value, leading zeros
     /// allowed, so "0080" is 80. Fails with port_out_of_range above 65535; the arithmetic cannot overflow, however
     /// many digits the port has.
-    [[nodiscard]] constexpr auto port_number(this const auto& self) noexcept -> result<std::optional<std::uint16_t>>;
+    [[nodiscard]] constexpr auto port_number(this const auto& self) noexcept -> result<std::optional<std::uint16_t>> {
+        return detail::port_number_of(original(self, detail::component::port));
+    }
 
     /// The port that the URI uses: the number of its port when it has one; otherwise the default port of its scheme in
     /// the built-in scheme table; otherwise nothing. Fails as port_number() does.
@@ -193,26 +205,31 @@ public:
 
     /// The IPv4 address of a host of kind ipv4, computed anew from the text; otherwise nothing.
     [[nodiscard]] constexpr auto host_ipv4(this const auto& self) noexcept -> std::optional<ipv4_address> {
-        if (self.host_kind() != uripp::host_kind::ipv4) {
-            return std::nullopt;
-        }
-        return detail::parse_ipv4(self.host());
+        return detail::host_ipv4_of(self.host(), self.host_kind());
     }
 
     /// The IPv6 address of a host of kind ipv6, computed anew from the text; otherwise nothing. Its RFC 5952 text is
     /// `to_string()` of the address.
-    [[nodiscard]] constexpr auto host_ipv6(this const auto& self) noexcept -> std::optional<ipv6_address>;
+    [[nodiscard]] constexpr auto host_ipv6(this const auto& self) noexcept -> std::optional<ipv6_address> {
+        return detail::host_ipv6_of(self.host(), self.host_kind());
+    }
 
     /// The version and the address of a host of kind ipvfuture, both parts of the text; otherwise nothing.
-    [[nodiscard]] constexpr auto host_ipvfuture(this const auto& self) noexcept -> std::optional<ipvfuture>;
+    [[nodiscard]] constexpr auto host_ipvfuture(this const auto& self) noexcept -> std::optional<ipvfuture> {
+        return detail::host_ipvfuture_of(self.host(), self.host_kind());
+    }
 
     /// The text of the address of an IP literal, without its brackets: "::1" for "[::1]"; otherwise the host.
-    [[nodiscard]] constexpr auto host_address(this const auto& self) noexcept -> std::string_view;
+    [[nodiscard]] constexpr auto host_address(this const auto& self) noexcept -> std::string_view {
+        return detail::host_address_of(self.host(), self.host_kind());
+    }
 
     /// The decoded form of the host. A host name is decoded, and fails with delimiter_in_decoded_host when a "%XX"
     /// decodes to a control byte, a space, DEL, or one of "/\?#@:[]%"; the original form stays readable. An IP
     /// literal holds no '%': it is returned as it is and never fails. Without an authority it is empty.
-    [[nodiscard]] auto decoded_host(this const auto& self) -> result<std::string>;
+    [[nodiscard]] auto decoded_host(this const auto& self) -> result<std::string> {
+        return detail::decoded_host_of(self.host(), self.host_kind());
+    }
 
     /// A segment's decoded form is in segments().decoded().
     [[nodiscard]] constexpr auto segments(this const auto& self) noexcept -> segments_view {
@@ -223,6 +240,42 @@ public:
     [[nodiscard]] constexpr auto params(this const auto& self, const query_rules& rules = {}) noexcept -> params_view {
         return detail::access::construct<params_view>(self.query(), rules);
     }
+
+    /// @name Combinations
+    /// Consecutive parts of the text, neither copied nor changed; data() points to where each starts in the text.
+    ///@{
+
+    /// The request target: the path, and the '?' and the query when there is one, up to the '#' of a fragment, as
+    /// "/p?q" in "http://u@h:8/p?q#f". With an empty path it is empty or starts with '?', while HTTP then sends "/"
+    /// (RFC 9112 section 3.2.1): the caller adds it.
+    [[nodiscard]] constexpr auto target(this const auto& self) noexcept -> std::string_view {
+        const std::string_view text = text_of(self);
+        return detail::slice(text, detail::target_range(offsets(self), text.size()));
+    }
+
+    /// The host, and the ':' and the port when there is one: the authority without its userinfo, as "h:8" in
+    /// "http://u@h:8/p?q#f". Empty without an authority.
+    [[nodiscard]] constexpr auto host_and_port(this const auto& self) noexcept -> std::string_view {
+        const std::string_view text = text_of(self);
+        return detail::slice(text, detail::host_and_port_range(offsets(self), text.size()));
+    }
+
+    /// Everything before the path when there is an authority: the scheme and ':', "//" and the authority, as
+    /// "http://u@h:8" in "http://u@h:8/p?q#f"; empty, at the start of the text, without an authority. It includes the
+    /// userinfo: it is not the origin of RFC 6454, which compares only the scheme, the host and the port.
+    [[nodiscard]] constexpr auto origin(this const auto& self) noexcept -> std::string_view {
+        const std::string_view text = text_of(self);
+        return detail::slice(text, detail::origin_range(offsets(self), text.size()));
+    }
+
+    /// From the path to the end of the text: the path, the query and the fragment with their delimiters, as "/p?q#f"
+    /// in "http://u@h:8/p?q#f".
+    [[nodiscard]] constexpr auto resource(this const auto& self) noexcept -> std::string_view {
+        const std::string_view text = text_of(self);
+        return detail::slice(text, detail::resource_range(offsets(self), text.size()));
+    }
+
+    ///@}
 
     /// The text without the password and the ':' before it, for logs and display: "http://u:secret@h/" gives
     /// "http://u@h/". Without a password it is the text.
@@ -277,7 +330,7 @@ private:
     }
 
     [[nodiscard]] static auto decoded(const auto& uri, detail::component c) -> std::string {
-        return detail::decode_valid(original(uri, c), false);
+        return detail::decode_component(original(uri, c));
     }
 
     detail::offset_table m_offsets{};

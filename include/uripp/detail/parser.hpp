@@ -4,6 +4,7 @@
 #include "uripp/detail/access.hpp"
 #include "uripp/detail/authority.hpp"
 #include "uripp/detail/offset_table.hpp"
+#include "uripp/detail/part_tables.hpp"
 #include "uripp/detail/percent.hpp"
 #include "uripp/detail/text_range.hpp"
 #include "uripp/error.hpp"
@@ -29,6 +30,28 @@ constexpr auto input_limit(std::size_t max_input_length) noexcept -> std::size_t
 /// options, and the default, max_length, is for text the library has assembled itself. It never allocates.
 constexpr auto parse_offsets(std::string_view text, grammar g = grammar::uri_reference,
     std::size_t max_input_length = max_length) noexcept -> result<offset_table>;
+
+/// Parses an origin-form request target (RFC 9112 section 3.2.1), `absolute-path [ "?" query ]`, whose path may start
+/// with "//" and still has no authority. Text longer than input_limit(max_input_length) is input_too_long whatever its
+/// content; then empty text, or text that does not start with '/', is missing_leading_slash. The path and the query are
+/// read as parse_offsets reads them; at the byte where both stop, a '#' is fragment_not_allowed, and the first
+/// offending byte from the left decides any other error.
+constexpr auto parse_origin_form_table(std::string_view text, std::size_t max_input_length = max_length) noexcept
+    -> result<origin_form_table>;
+
+/// Parses an authority (RFC 3986 section 3.2) that runs to the end of the text, so a '/', '?' or '#' is an error of the
+/// component it falls in, as split_authority checks it. Text longer than input_limit(max_input_length) is
+/// input_too_long whatever its content.
+constexpr auto parse_authority_table(std::string_view text, std::size_t max_input_length = max_length) noexcept
+    -> result<authority_table>;
+
+/// Checks a whole path (RFC 3986 `path`): pchar and '/' in any order, so the first segment may contain ':' and the path
+/// may start with "//". Text longer than input_limit(max_input_length) is input_too_long whatever its content.
+constexpr auto check_path(std::string_view text, std::size_t max_input_length = max_length) noexcept -> result<void>;
+
+/// Checks a whole query (RFC 3986 `query`): pchar, '/' and '?'. Text longer than input_limit(max_input_length) is
+/// input_too_long whatever its content.
+constexpr auto check_query(std::string_view text, std::size_t max_input_length = max_length) noexcept -> result<void>;
 
 /// Checks the original form of one component against its own syntax, as when a URI value sets it. The path is checked
 /// without context: the prefix that makes a path legal where it goes is added by the assembly of components

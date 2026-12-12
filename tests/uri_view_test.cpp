@@ -317,7 +317,7 @@ TEST(uri_view, host_kinds_follow_the_parse_whatever_the_scheme) {
 TEST(uri_view, ipv4_host) {
     const uri_view view = view_of("http://192.0.2.1:80/");
     const std::array<std::uint8_t, 4> bytes{192, 0, 2, 1};
-    EXPECT_EQ(view.host_ipv4().transform(&uripp::ipv4_address::bytes), bytes);
+    EXPECT_EQ(view.host_ipv4().transform(&uripp::ipv4_address::to_bytes), bytes);
     EXPECT_EQ(view.host_ipv4().transform(&uripp::ipv4_address::to_uint), 0xC0000201U);
     EXPECT_FALSE(view.host_ipv6().has_value());
     EXPECT_FALSE(view.host_ipvfuture().has_value());
@@ -327,7 +327,7 @@ TEST(uri_view, ipv4_host) {
 TEST(uri_view, ipv6_host) {
     const uri_view view = view_of("http://[2001:DB8::7]:443/");
     const std::array<std::uint8_t, 16> bytes{0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7};
-    EXPECT_EQ(view.host_ipv6().transform(&uripp::ipv6_address::bytes), bytes);
+    EXPECT_EQ(view.host_ipv6().transform(&uripp::ipv6_address::to_bytes), bytes);
     EXPECT_EQ(view.host_ipv6().transform(&uripp::ipv6_address::to_string), "2001:db8::7");
     EXPECT_EQ(
         view_of("//[::ffff:192.0.2.1]").host_ipv6().transform(&uripp::ipv6_address::to_string), "::ffff:192.0.2.1");

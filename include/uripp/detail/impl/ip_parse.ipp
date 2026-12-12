@@ -29,7 +29,7 @@ constexpr auto scan_dec_octet(std::string_view text, std::size_t pos) noexcept -
     return {.pos = pos, .value = static_cast<std::uint8_t>(value), .ok = true};
 }
 
-constexpr auto parse_ipv4(std::string_view text) noexcept -> std::optional<ipv4_address> {
+constexpr auto parse_ipv4(std::string_view text) noexcept -> std::optional<std::array<std::uint8_t, 4>> {
     std::array<std::uint8_t, 4> octets{};
     std::size_t pos = 0;
     for (std::size_t i = 0; i < octets.size(); ++i) {
@@ -49,10 +49,10 @@ constexpr auto parse_ipv4(std::string_view text) noexcept -> std::optional<ipv4_
     if (pos != text.size()) {
         return std::nullopt;
     }
-    return ipv4_address{octets};
+    return octets;
 }
 
-constexpr auto parse_ipv6(std::string_view text) noexcept -> result<ipv6_address> {
+constexpr auto parse_ipv6(std::string_view text) noexcept -> result<std::array<std::uint8_t, 16>> {
     constexpr std::size_t no_gap = 8;
     constexpr std::unexpected<error> failure{error::invalid_ip_literal};
     const std::size_t n = text.size();
@@ -60,7 +60,7 @@ constexpr auto parse_ipv6(std::string_view text) noexcept -> result<ipv6_address
     std::size_t count = 0; // Groups read; an embedded IPv4 address counts as two.
     std::size_t gap = no_gap; // The number of groups before "::".
     std::size_t i = 0;
-    const auto to_address = [&groups, &count, &gap]() -> ipv6_address {
+    const auto to_octets = [&groups, &count, &gap]() -> std::array<std::uint8_t, 16> {
         std::array<std::uint8_t, 16> octets{};
         const std::size_t before = gap == no_gap ? count : gap;
         for (std::size_t k = 0; k < count; ++k) {
@@ -68,7 +68,7 @@ constexpr auto parse_ipv6(std::string_view text) noexcept -> result<ipv6_address
             octets[2 * slot] = static_cast<std::uint8_t>(groups[k] >> 8U);
             octets[(2 * slot) + 1] = static_cast<std::uint8_t>(groups[k]);
         }
-        return ipv6_address{octets};
+        return octets;
     };
 
     if (n > 0 && text[0] == ':') {
@@ -78,7 +78,7 @@ constexpr auto parse_ipv6(std::string_view text) noexcept -> result<ipv6_address
         gap = 0;
         i = 2;
         if (i == n) {
-            return to_address();
+            return to_octets();
         }
     }
     while (true) {
@@ -94,14 +94,15 @@ constexpr auto parse_ipv6(std::string_view text) noexcept -> result<ipv6_address
         if (j < n && text[j] == '.') {
             // The digits just read start an embedded IPv4 address: the last 32 bits, to the end of the text, after
             // exactly 6 groups, or at most 5 with "::".
-            const std::optional<ipv4_address> ipv4 = parse_ipv4(std::string_view{text.data() + i, n - i});
+            const std::optional<std::array<std::uint8_t, 4>> ipv4 =
+                parse_ipv4(std::string_view{text.data() + i, n - i});
             if (!ipv4 || (gap == no_gap ? count != 6 : count > 5)) {
                 return failure;
             }
-            const std::array<std::uint8_t, 4> octets = ipv4->bytes();
+            const std::array<std::uint8_t, 4>& octets = *ipv4;
             groups[count++] = (static_cast<unsigned int>(octets[0]) << 8U) | octets[1];
             groups[count++] = (static_cast<unsigned int>(octets[2]) << 8U) | octets[3];
-            return to_address();
+            return to_octets();
         }
         groups[count++] = value;
         i = j;
@@ -110,7 +111,7 @@ constexpr auto parse_ipv6(std::string_view text) noexcept -> result<ipv6_address
         // zero group, so with it there are at most 7.
         if (i == n) {
             if (gap == no_gap ? count == 8 : count <= 7) {
-                return to_address();
+                return to_octets();
             }
             return failure;
         }
@@ -124,7 +125,7 @@ constexpr auto parse_ipv6(std::string_view text) noexcept -> result<ipv6_address
             gap = count;
             i += 2;
             if (i == n) {
-                return to_address();
+                return to_octets();
             }
             if (count == 7) {
                 // After 7 groups, "::" can only end the text.
@@ -165,6 +166,17 @@ constexpr auto parse_ipvfuture(std::string_view text) noexcept -> result<ipvfutu
         .version = std::string_view{text.data() + 1, dot - 1},
         .address = std::string_view{text.data() + dot + 1, n - dot - 1},
     };
+}
+
+constexpr auto host_address_kind(std::string_view text) noexcept -> host_kind {
+    // Every IPv6address holds a ':' and no IPv4address does, so the order of the two tries does not change the result.
+    if (parse_ipv6(text).has_value()) {
+        return host_kind::ipv6;
+    }
+    if (parse_ipv4(text).has_value()) {
+        return host_kind::ipv4;
+    }
+    return host_kind::name;
 }
 
 } // namespace uripp::detail

@@ -97,13 +97,14 @@ inline auto rewrite(std::string& text, const uri_parts& parts) -> result<offset_
     for (std::size_t k = 0; k < plan.count(); ++k) {
         const piece& p = plan[k].content;
         from[k] = no_position;
-        if (p.is_encoded()) {
-            in_place = in_place && !overlaps(p.source(), text);
-        } else if (starts_in(p.source(), text)) {
+        if (!p.is_encoded() && !p.is_generated() && starts_in(p.source(), text)) {
             from[k] = offset_in(text, p.source());
             assert(from[k] + p.length() <= text.size());
             in_place = in_place && from[k] >= kept_end;
             kept_end = from[k] + p.length();
+        } else {
+            // A new item is written after every kept item has moved, so it must not read the text.
+            in_place = in_place && p.independent_of(text);
         }
     }
     if (!in_place) {

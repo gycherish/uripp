@@ -3,6 +3,7 @@
 #include "uripp/detail/offset_table.hpp"
 #include "uripp/error.hpp"
 #include "uripp/ip_address.hpp"
+#include "uripp/origin_form_view.hpp"
 #include "uripp/params_ref.hpp"
 #include "uripp/params_view.hpp"
 #include "uripp/parse.hpp"
@@ -16,10 +17,13 @@
 
 #include <array>
 #include <compare>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <functional>
+#include <new>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -27,6 +31,7 @@
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -59,6 +64,19 @@ static_assert(noexcept(uripp::detail::access::construct<uri>(
     std::declval<std::string>(), std::declval<const uripp::detail::offset_table&>())));
 static_assert(!noexcept(uripp::detail::access::construct<uri>(
     std::declval<const std::string&>(), std::declval<const uripp::detail::offset_table&>())));
+static_assert(noexcept(std::declval<uri&>().remove_origin()));
+static_assert(noexcept(std::declval<uri&>().clear()));
+static_assert(noexcept(std::declval<uri&>().swap(std::declval<uri&>())));
+static_assert(std::is_nothrow_swappable_v<uri>);
+static_assert(noexcept(std::declval<const uri&>().capacity()));
+static_assert(noexcept(std::declval<const uri&>().c_str()));
+static_assert(std::is_same_v<decltype(std::declval<uri&>().reserve(1)), result<void>>);
+static_assert(std::is_same_v<decltype(uri::from_origin_form(std::declval<uripp::origin_form_view>())), result<uri>>);
+
+/// Whether set_host_ipv6 takes `T`: an IPv4 address converts to an IPv6 one only explicitly.
+template <class T>
+concept ipv6_settable = requires(uri& u, const T& address) { u.set_host_ipv6(address); };
+static_assert(ipv6_settable<uripp::ipv6_address> && !ipv6_settable<uripp::ipv4_address>);
 
 TEST(uri, default_is_the_empty_relative_reference) {
     const uri u;
@@ -529,6 +547,324 @@ TEST(uri, growing_step_by_step_allocates_a_logarithmic_number_of_times) {
     // grows too.
     EXPECT_LE(counter.large(), 40U);
     EXPECT_TRUE(consistent(u));
+}
+
+auto set_address(std::string_view address) -> auto {
+    return [address](uri& u) -> result<void> { return u.set_host_address(address); };
+}
+
+auto set_decoded_address(std::string_view address) -> auto {
+    return [address](uri& u) -> result<void> { return u.set_decoded_host_address(address); };
+}
+
+auto set_ipvfuture(std::string_view address) -> auto {
+    return [address](uri& u) -> result<void> { return u.set_host_ipvfuture(address); };
+}
+
+/// The kind of host that `change` leaves on the value of `text`.
+template <class Change> auto kind_after(std::string_view text, const Change& change) -> host_kind {
+    uri u = tight(text);
+    EXPECT_TRUE(change(u).has_value()) << text;
+    return u.host_kind();
+}
+
+TEST(uri, examples_of_setting_the_host_by_address_text) {
+    EXPECT_EQ(after("http://h/a", set_address("2001:DB8::1")), "http://[2001:DB8::1]/a");
+    EXPECT_EQ(kind_after("http://h/a", set_address("2001:DB8::1")), host_kind::ipv6);
+    EXPECT_EQ(after("http://h/a", set_address("192.0.2.1")), "http://192.0.2.1/a");
+    EXPECT_EQ(kind_after("http://h/a", set_address("192.0.2.1")), host_kind::ipv4);
+    EXPECT_EQ(after("http://h/a", set_address("va.gov")), "http://va.gov/a");
+    EXPECT_EQ(kind_after("http://h/a", set_address("va.gov")), host_kind::name);
+    EXPECT_EQ(after("http://h/a",
+                  set_decoded_address("b\xC3\xBC"
+                                      "cher.example")),
+        "http://b%C3%BCcher.example/a");
+    EXPECT_EQ(failure("http://h/a", set_address("[::1]")), error::invalid_character);
+    EXPECT_EQ(failure("http://h/a", set_decoded_address("fe80::1%eth0")), error::delimiter_in_decoded_host);
+    EXPECT_EQ(after("http://h/a", set_ipvfuture("v1.x")), "http://[v1.x]/a");
+    EXPECT_EQ(kind_after("http://h/a", set_ipvfuture("v1.x")), host_kind::ipvfuture);
+    EXPECT_EQ(failure("http://h/a", set_ipvfuture("1.x")), error::invalid_ip_literal);
+}
+
+TEST(uri, address_text_that_matches_ipvfuture_stays_a_host_name) {
+    for (const std::string_view name : {"va.gov", "vc.ru", "v2.example.com", "v1.x", "V1.x"}) {
+        EXPECT_EQ(after("http://h/a", set_address(name)), "http://" + std::string{name} + "/a");
+        EXPECT_EQ(kind_after("http://h/a", set_address(name)), host_kind::name) << name;
+        EXPECT_EQ(after("http://h/a", set_decoded_address(name)), "http://" + std::string{name} + "/a");
+        EXPECT_EQ(kind_after("http://h/a", set_decoded_address(name)), host_kind::name) << name;
+    }
+}
+
+TEST(uri, address_text_is_ipv6_ipv4_or_a_host_name) {
+    const auto check = [](const auto& set) -> void {
+        EXPECT_EQ(after("p", set("::1")), "//[::1]/p");
+        EXPECT_EQ(after("http://u@h:8/", set("::ffff:192.0.2.1")), "http://u@[::ffff:192.0.2.1]:8/");
+        EXPECT_EQ(after("http://h/", set("")), "http:///");
+        EXPECT_EQ(after("http://h/", set("1.2.3.04")), "http://1.2.3.04/");
+        EXPECT_EQ(kind_after("http://h/", set("1.2.3.04")), host_kind::name);
+        EXPECT_EQ(kind_after("http://h/", set("0.0.0.0")), host_kind::ipv4);
+    };
+    check(set_address);
+    check(set_decoded_address);
+    // The IPv6 text keeps its case and form, and reads back without the brackets.
+    uri u = tight("http://h/");
+    ASSERT_TRUE(u.set_host_address("0:0::A").has_value());
+    EXPECT_EQ(u.host(), "[0:0::A]");
+    EXPECT_EQ(u.host_address(), "0:0::A");
+    EXPECT_EQ(u.host_ipv6(), uripp::parse_ipv6_address("::a"));
+}
+
+TEST(uri, a_host_name_set_by_address_text_is_validated_or_encoded) {
+    EXPECT_EQ(failure("http://h/", set_address("fe80::1%25eth0")), error::invalid_character);
+    EXPECT_EQ(failure("http://h/", set_address("1.2.3.4:80")), error::invalid_character);
+    EXPECT_EQ(failure("http://h/", set_address("[v1.x]")), error::invalid_character);
+    EXPECT_EQ(failure("http://h/", set_address("a b")), error::invalid_character);
+    EXPECT_EQ(failure("http://h/", set_address("a%zz")), error::invalid_percent_encoding);
+    EXPECT_EQ(after("http://h/", set_address("a%2Fb")), "http://a%2Fb/");
+    EXPECT_EQ(after("http://h/", set_address("a!$&'()*+,;=-._~")), "http://a!$&'()*+,;=-._~/");
+    EXPECT_EQ(after("http://h/", set_decoded_address("a\"b")), "http://a%22b/");
+    for (const char c : uripp_test::forbidden_in_decoded_host()) {
+        EXPECT_EQ(failure("http://h/", set_decoded_address(std::string(1, c))), error::delimiter_in_decoded_host)
+            << static_cast<int>(c);
+    }
+}
+
+TEST(uri, ipvfuture_text_is_validated) {
+    EXPECT_EQ(after("http://h:1/a", set_ipvfuture("V7.a:b!")), "http://[V7.a:b!]:1/a");
+    EXPECT_EQ(after("a", set_ipvfuture("vF.x")), "//[vF.x]/a");
+    for (const std::string_view invalid : {"", "v", "v1", "v1.", "vx.a", "v1.a b", "v1.a/", "[v1.x]", "::1"}) {
+        EXPECT_EQ(failure("http://h/", set_ipvfuture(invalid)), error::invalid_ip_literal) << invalid;
+    }
+}
+
+TEST(uri, the_host_address_may_refer_to_the_value_itself) {
+    EXPECT_EQ(after("http://[::1]/::2", [](uri& u) -> result<void> { return u.set_host_address(u.path().substr(1)); }),
+        "http://[::2]/::2");
+    EXPECT_EQ(after("http://[v1.x]/", [](uri& u) -> result<void> { return u.set_host_ipvfuture(u.host_address()); }),
+        "http://[v1.x]/");
+    EXPECT_EQ(after("http://h/?1.2.3.4", [](uri& u) -> result<void> { return u.set_decoded_host_address(u.query()); }),
+        "http://1.2.3.4/?1.2.3.4");
+}
+
+TEST(uri, examples_of_removing_the_origin) {
+    const auto remove = [](uri& u) -> void { u.remove_origin(); };
+    EXPECT_EQ(after("http://h/a?q", remove), "/a?q");
+    EXPECT_EQ(after("http://h//a#f", remove), "/.//a#f");
+    EXPECT_EQ(after("http:a:b", remove), "./a:b");
+    EXPECT_EQ(after("//h", remove), "");
+    EXPECT_EQ(after("https://u:p@example.com:443/a/b?x=1#top", remove), "/a/b?x=1#top");
+    EXPECT_EQ(after("s:", remove), "");
+    EXPECT_EQ(after("s:?q#f", remove), "?q#f");
+    EXPECT_EQ(after("//h/a:b", remove), "/a:b");
+    EXPECT_EQ(after("s:/.//a", remove), "/.//a");
+    EXPECT_EQ(after("a/b?q", remove), "a/b?q");
+    EXPECT_EQ(after("", remove), "");
+}
+
+TEST(uri, removing_the_origin_never_allocates) {
+    uri u = tight("https://user@example.com:8443//a/b:c?x=1#fragment");
+    const allocations_since counter;
+    u.remove_origin();
+    EXPECT_EQ(counter.all(), 0U);
+    EXPECT_EQ(u.text(), "/.//a/b:c?x=1#fragment");
+    EXPECT_TRUE(consistent(u));
+}
+
+TEST(uri, reserve_allocates_once_and_keeps_the_text) {
+    uri u = tight("http://h/a?q");
+    const uripp::detail::offset_table before = uripp::detail::access::offsets_of(u);
+    const allocations_since counter;
+    ASSERT_TRUE(u.reserve(1000).has_value());
+    EXPECT_EQ(counter.large(), 1U);
+    EXPECT_GE(u.capacity(), 1000U);
+    EXPECT_EQ(u.text(), "http://h/a?q");
+    EXPECT_EQ(uripp::detail::access::offsets_of(u), before);
+    // The changes that fit the capacity reserved allocate nothing.
+    const std::string path = "/" + std::string(500, 'p');
+    const allocations_since changes;
+    ASSERT_TRUE(u.set_path(path).has_value());
+    ASSERT_TRUE(u.segments().push_back("x").has_value());
+    ASSERT_TRUE(u.params().append("k", "v").has_value());
+    EXPECT_EQ(changes.all(), 0U);
+}
+
+TEST(uri, reserve_within_the_capacity_does_nothing) {
+    uri u = spare("http://h/a");
+    const std::size_t capacity = u.capacity();
+    const char* const data = u.c_str();
+    const allocations_since counter;
+    ASSERT_TRUE(u.reserve(0).has_value());
+    ASSERT_TRUE(u.reserve(capacity).has_value());
+    EXPECT_EQ(counter.all(), 0U);
+    EXPECT_EQ(u.capacity(), capacity);
+    EXPECT_EQ(u.c_str(), data);
+}
+
+TEST(uri, reserve_beyond_max_length_fails_without_allocating) {
+    uri u = tight("http://h/a");
+    const std::size_t capacity = u.capacity();
+    const allocations_since counter;
+    EXPECT_EQ(error_of(u.reserve(uripp::max_length + 1)), error::result_too_long);
+    EXPECT_EQ(counter.all(), 0U);
+    EXPECT_EQ(u.capacity(), capacity);
+    EXPECT_EQ(u.text(), "http://h/a");
+    EXPECT_TRUE(consistent(u));
+}
+
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+TEST(uri, a_change_whose_allocation_fails_throws_and_leaves_the_value_unchanged) {
+    uri u = tight("https://example.com/a?q#f");
+    const uri before = u;
+    uripp_test::fail_next_large_allocation();
+    EXPECT_THROW(
+        { [[maybe_unused]] const result<void> r = u.set_path("/a-path-longer-than-the-capacity"); }, std::bad_alloc);
+    EXPECT_EQ(u.text(), before.text());
+    EXPECT_EQ(uripp::detail::access::offsets_of(u), uripp::detail::access::offsets_of(before));
+    uripp_test::fail_next_large_allocation();
+    EXPECT_THROW({ [[maybe_unused]] const result<void> r = u.reserve(1000); }, std::bad_alloc);
+    EXPECT_EQ(u.text(), before.text());
+    EXPECT_EQ(uripp::detail::access::offsets_of(u), uripp::detail::access::offsets_of(before));
+}
+#endif
+
+TEST(uri, capacity_covers_the_text) {
+    EXPECT_EQ(uri{}.capacity(), std::string{}.capacity());
+    for (const std::string_view text : {"", "a", "http://example.com/a/long/enough/path?with=a&query#and-fragment"}) {
+        EXPECT_GE(tight(text).capacity(), text.size());
+        EXPECT_GE(spare(text).capacity(), text.size() + 64);
+    }
+}
+
+TEST(uri, clear_keeps_the_capacity) {
+    uri u = spare("https://u@example.com:1/a/b?q#f");
+    const std::size_t capacity = u.capacity();
+    const allocations_since counter;
+    u.clear();
+    EXPECT_EQ(counter.all(), 0U);
+    EXPECT_EQ(u, uri{});
+    EXPECT_EQ(u.text(), "");
+    EXPECT_STREQ(u.c_str(), "");
+    EXPECT_FALSE(u.has_authority());
+    EXPECT_EQ(u.capacity(), capacity);
+    EXPECT_TRUE(consistent(u));
+    // It is the empty reference: a change starts from nothing.
+    ASSERT_TRUE(u.set_host("h").has_value());
+    EXPECT_EQ(u.text(), "//h");
+}
+
+TEST(uri, swap_exchanges_texts_and_components) {
+    uri a = tight("http://a.example/one?x#f");
+    uri b = spare("b");
+    const std::size_t capacity_a = a.capacity();
+    const std::size_t capacity_b = b.capacity();
+    const allocations_since counter;
+    a.swap(b);
+    EXPECT_EQ(a.text(), "b");
+    EXPECT_EQ(b.text(), "http://a.example/one?x#f");
+    EXPECT_EQ(b.host(), "a.example");
+    EXPECT_FALSE(a.has_authority());
+    EXPECT_EQ(a.capacity(), capacity_b);
+    EXPECT_EQ(b.capacity(), capacity_a);
+    EXPECT_TRUE(consistent(a));
+    EXPECT_TRUE(consistent(b));
+
+    using std::swap;
+    swap(a, b);
+    EXPECT_EQ(a.text(), "http://a.example/one?x#f");
+    std::ranges::swap(a, b);
+    EXPECT_EQ(a.text(), "b");
+    EXPECT_EQ(counter.all(), 0U);
+
+    // A proxy keeps its value, and reads what that value holds now.
+    const uripp::segments_ref segments = b.segments();
+    a.swap(b);
+    EXPECT_EQ(segments.front(), "b");
+    EXPECT_EQ(b.text(), "b");
+}
+
+TEST(uri, swap_with_itself_changes_nothing) {
+    uri u = tight("http://h/a?q");
+    u.swap(u);
+    EXPECT_EQ(u.text(), "http://h/a?q");
+    EXPECT_TRUE(consistent(u));
+}
+
+TEST(uri, c_str_ends_the_text_with_a_nul) {
+    for (const std::string_view text : {"", "a", "http://h/p?q#f"}) {
+        const uri u = tight(text);
+        EXPECT_EQ(u.c_str(), u.text().data());
+        EXPECT_EQ(std::strlen(u.c_str()), text.size());
+        EXPECT_EQ(u.c_str()[text.size()], '\0');
+    }
+}
+
+/// The value that from_origin_form gives for `target`, which must be an origin-form.
+auto from_origin_form(std::string_view target) -> result<uri> {
+    const result<uripp::origin_form_view> view = uripp::parse_origin_form(target);
+    EXPECT_TRUE(view.has_value()) << target;
+    return uri::from_origin_form(view.value_or(uripp::origin_form_view{}));
+}
+
+TEST(uri, examples_from_an_origin_form) {
+    EXPECT_EQ(from_origin_form("/a/b?x=1")->text(), "/a/b?x=1");
+    EXPECT_EQ(from_origin_form("/a?")->text(), "/a?");
+    EXPECT_TRUE(from_origin_form("/a?")->has_query());
+    EXPECT_FALSE(from_origin_form("/a")->has_query());
+    EXPECT_EQ(from_origin_form("/")->text(), "/");
+
+    const result<uri> evil = from_origin_form("//evil.com/x?q");
+    ASSERT_TRUE(evil.has_value());
+    EXPECT_EQ(evil->text(), "/.//evil.com/x?q");
+    EXPECT_EQ(evil->path(), "/.//evil.com/x");
+    EXPECT_FALSE(evil->has_authority());
+    EXPECT_EQ(evil->host_kind(), host_kind::none);
+    const uripp::segments_view segments = evil->segments();
+    EXPECT_EQ(std::vector<std::string_view>(segments.begin(), segments.end()),
+        (std::vector<std::string_view>{".", "", "evil.com", "x"}));
+    EXPECT_EQ(evil->query(), "q");
+    EXPECT_TRUE(consistent(*evil));
+
+    const result<uri> empty = uri::from_origin_form(uripp::origin_form_view{});
+    ASSERT_TRUE(empty.has_value());
+    EXPECT_EQ(*empty, uri{});
+}
+
+TEST(uri, from_an_origin_form_allocates_once_and_needs_only_the_call) {
+    std::string target = "/a/long/enough/path/to/need/the/heap?with=a&query";
+    const result<uripp::origin_form_view> view = uripp::parse_origin_form(target);
+    ASSERT_TRUE(view.has_value());
+    const allocations_since counter;
+    const result<uri> u = uri::from_origin_form(*view);
+    EXPECT_EQ(counter.large(), 1U);
+    target.assign(target.size(), 'x');
+    ASSERT_TRUE(u.has_value());
+    EXPECT_EQ(u->text(), "/a/long/enough/path/to/need/the/heap?with=a&query");
+}
+
+TEST(uri, a_value_from_an_origin_form_has_its_path_and_query) {
+    std::size_t prefixed = 0;
+    for (const std::string& s : uripp_test::path_and_query_texts()) {
+        for (const std::string& text : {s, "/" + s}) {
+            const result<uripp::origin_form_view> view = uripp::parse_origin_form(text);
+            if (!view) {
+                continue;
+            }
+            const result<uri> u = uri::from_origin_form(*view);
+            ASSERT_TRUE(u.has_value()) << text;
+            EXPECT_TRUE(consistent(*u)) << text;
+            EXPECT_FALSE(u->has_scheme()) << text;
+            EXPECT_FALSE(u->has_authority()) << text;
+            EXPECT_FALSE(u->has_fragment()) << text;
+            // Without the "/." in front of a path that starts with "//", the path and the query are those of the view.
+            const bool needs_prefix = view->path().starts_with("//");
+            prefixed += needs_prefix ? 1 : 0;
+            EXPECT_EQ(u->text(), (needs_prefix ? "/." : "") + text) << text;
+            EXPECT_EQ(u->path(), (needs_prefix ? "/." : "") + std::string{view->path()}) << text;
+            EXPECT_EQ(u->has_query(), view->has_query()) << text;
+            EXPECT_EQ(u->query(), view->query()) << text;
+        }
+    }
+    EXPECT_GT(prefixed, 0U);
 }
 
 } // namespace

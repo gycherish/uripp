@@ -1,5 +1,5 @@
 // Component access: whether each component exists, its original form, which is a part of the text, and its decoded
-// form, which is a new string.
+// form, which is a new string; parts of the text that span several components; and the scheme compared ignoring case.
 
 #include "uripp.hpp"
 
@@ -37,6 +37,26 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
     std::cout << "path      " << show(true, uri->path()) << ", decoded " << uri->decoded_path() << '\n';
     std::cout << "query     " << show(uri->has_query(), uri->query()) << ", decoded " << uri->decoded_query() << '\n';
     std::cout << "fragment  " << show(uri->has_fragment(), uri->fragment()) << '\n';
+
+    // Parts of the text that span components, without copying. The origin includes the userinfo: it is not the
+    // same-origin key of RFC 6454.
+    std::cout << "target        " << uri->target() << '\n';
+    std::cout << "host and port " << uri->host_and_port() << '\n';
+    std::cout << "origin        " << uri->origin() << '\n';
+    std::cout << "resource      " << uri->resource() << '\n';
+    if (uri->target() != "/docs/a%20b%2Fc?q=x%26y") {
+        std::cout << std::format("unexpected text: {}\n", uri->target());
+        return 1;
+    }
+
+    // A scheme keeps its case in the text; has_scheme(name) ignores the case of ASCII letters.
+    const auto upper = uripp::parse("HTTPS://example.com/");
+    if (!upper) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(upper.error()).message());
+        return 1;
+    }
+    std::cout << std::format("{}: scheme {}, https {}, http {}\n", upper->text(), upper->scheme(),
+        upper->has_scheme("https"), upper->has_scheme("http"));
 
     // The decoded path cannot tell '/' from "%2F", nor the decoded query '&' from "%26": decode segment by segment
     // (segments().decoded()) or parameter by parameter (params()) when the difference matters.

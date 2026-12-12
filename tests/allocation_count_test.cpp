@@ -7,12 +7,14 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdlib>
+#include <new>
 #include <string>
 
 namespace {
 
 std::atomic<std::size_t> all_allocations{0};
 std::atomic<std::size_t> large_allocations{0};
+std::atomic<bool> next_large_allocation_fails{false};
 
 } // namespace
 
@@ -20,7 +22,16 @@ auto uripp_test::allocation_count() noexcept -> std::size_t { return all_allocat
 
 auto uripp_test::large_allocation_count() noexcept -> std::size_t { return large_allocations.load(); }
 
+auto uripp_test::fail_next_large_allocation() noexcept -> void { next_large_allocation_fails.store(true); }
+
 auto operator new(std::size_t size) -> void* {
+    if (size >= 32 && next_large_allocation_fails.exchange(false)) {
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+        throw std::bad_alloc{};
+#else
+        std::abort();
+#endif
+    }
     all_allocations.fetch_add(1, std::memory_order_relaxed);
     if (size >= 32) {
         large_allocations.fetch_add(1, std::memory_order_relaxed);

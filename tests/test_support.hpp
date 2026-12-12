@@ -24,6 +24,7 @@
 #include <ostream>
 #include <random>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -174,6 +175,10 @@ inline auto all_texts(std::string_view alphabet, std::size_t longest) -> std::ve
     return texts;
 }
 
+/// Every text of up to 5 bytes over an alphabet that forms valid and invalid "%XX", with hexadecimal letters of both
+/// cases and '+'.
+inline auto percent_texts() -> std::vector<std::string> { return all_texts("%2aF+", 5); }
+
 /// `count` texts of 1 to `max_tokens` tokens drawn at random.
 inline auto random_texts(const std::vector<std::string>& tokens, std::size_t max_tokens, std::size_t count)
     -> std::vector<std::string> {
@@ -189,6 +194,39 @@ inline auto random_texts(const std::vector<std::string>& tokens, std::size_t max
         texts.push_back(std::move(text));
     }
     return texts;
+}
+
+/// Texts over the bytes that matter to a path and a query: all short ones, and longer ones of random tokens.
+inline auto path_and_query_texts() -> std::vector<std::string> {
+    std::vector<std::string> texts = all_texts("/a?#%2&=;+A[", 4);
+    const std::vector<std::string> tokens{"/", "//", "a", "A", ":", "@", "?", "#", "%41", "%61", "%2F", "%2", "%zz",
+        "&", ";", "=", "+", " ", "[", "x=1", "%3D", "%26"};
+    for (std::string& text : random_texts(tokens, 10, 3000)) {
+        texts.push_back(std::move(text));
+    }
+    return texts;
+}
+
+/// The bytes of a caller's buffer, to compare them as text.
+constexpr auto text_of(std::span<const char> buffer) -> std::string_view { return {buffer.data(), buffer.size()}; }
+
+/// The elements of `range` from the last to the first, by --it from end(). It takes size() steps, which the views count
+/// forwards, and must then be at begin(), so a wrong step fails rather than loops.
+template <class Range> auto walked_backward(const Range& range) -> std::vector<std::ranges::range_value_t<Range>> {
+    std::vector<std::ranges::range_value_t<Range>> elements;
+    auto it = range.end();
+    for (auto steps = std::ranges::distance(range); steps > 0; --steps) {
+        --it;
+        elements.push_back(*it);
+    }
+    EXPECT_TRUE(it == range.begin());
+    return elements;
+}
+
+/// Whether `T` has the member that `use` names in its return type, as `[](const auto& v) -> decltype(v.scheme()) {}`:
+/// the generic lambda is invocable with a `const T&` exactly when the member exists, and its body is never compiled.
+template <class T, class Use> constexpr auto has_member(Use /*use*/) -> bool {
+    return std::is_invocable_v<Use, const T&>;
 }
 
 using uripp::detail::component;
@@ -228,6 +266,10 @@ inline auto head_facts(const uripp::detail::path_head& head) -> std::string {
 /// debug library allocates a small proxy per container, so only the large ones are text buffers.
 auto allocation_count() noexcept -> std::size_t;
 auto large_allocation_count() noexcept -> std::size_t;
+
+/// Makes the next call to the global operator new of 32 bytes or more throw std::bad_alloc, or abort when exceptions
+/// are off. The small ones are left alone: MSVC's debug library allocates its proxy in noexcept constructors.
+auto fail_next_large_allocation() noexcept -> void;
 
 class allocations_since {
 public:

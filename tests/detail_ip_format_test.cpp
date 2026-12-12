@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 #include <utility>
@@ -14,6 +15,7 @@ namespace {
 
 using uripp::ipv4_address;
 using uripp::ipv6_address;
+using uripp::detail::is_v4_mapped;
 using uripp::detail::max_ipv4_text_length;
 using uripp::detail::max_ipv6_text_length;
 using uripp::detail::write_ipv4;
@@ -24,7 +26,7 @@ TEST(detail_ip_format, write_gives_the_text_of_to_string) {
     for (const std::uint32_t value : {0U, 1U, 0x7F000001U, 0xC0000201U, 0x0A0B0C0DU, 0xFFFFFFFFU}) {
         const ipv4_address address{value};
         std::array<char, max_ipv4_text_length> out{};
-        const char* const end = write_ipv4(address.bytes(), out.data());
+        const char* const end = write_ipv4(address.to_bytes(), out.data());
         EXPECT_EQ((std::string_view{out.data(), end}), address.to_string());
     }
     for (const auto& groups : std::vector<std::array<std::uint16_t, 8>>{{0, 0, 0, 0, 0, 0, 0, 0},
@@ -32,7 +34,7 @@ TEST(detail_ip_format, write_gives_the_text_of_to_string) {
              {0x2001, 0xDB8, 0, 0, 1, 0, 0, 1}}) {
         const ipv6_address address = from_groups(groups);
         std::array<char, max_ipv6_text_length> out{};
-        const char* const end = write_ipv6(address.bytes(), out.data());
+        const char* const end = write_ipv6(address.to_bytes(), out.data());
         EXPECT_EQ((std::string_view{out.data(), end}), address.to_string());
     }
 }
@@ -52,6 +54,31 @@ TEST(detail_ip_format, write_hex_group_writes_lowercase_without_leading_zeros) {
         std::array<char, 4> out{};
         const char* const end = uripp::detail::write_hex_group(group, out.data());
         EXPECT_EQ((std::string_view{out.data(), end}), text);
+    }
+}
+
+TEST(detail_ip_format, is_v4_mapped_needs_80_zero_bits_then_16_one_bits) {
+    std::array<std::uint8_t, 16> mapped{};
+    mapped[10] = 0xFF;
+    mapped[11] = 0xFF;
+    EXPECT_TRUE(is_v4_mapped(mapped));
+    mapped[12] = 192;
+    mapped[15] = 1;
+    EXPECT_TRUE(is_v4_mapped(mapped));
+    for (std::size_t i = 0; i < 12; ++i) {
+        for (const unsigned int bit : {0x01U, 0x80U}) {
+            std::array<std::uint8_t, 16> other = mapped;
+            other[i] = static_cast<std::uint8_t>(other[i] ^ bit);
+            EXPECT_FALSE(is_v4_mapped(other)) << i << " " << bit;
+        }
+    }
+}
+
+TEST(detail_ip_format, is_v4_mapped_rejects_other_embeddings) {
+    for (const auto& groups : std::vector<std::array<std::uint16_t, 8>>{{0, 0, 0, 0, 0, 0, 0, 0},
+             {0, 0, 0, 0, 0, 0, 0x102, 0x304}, {0, 0, 0, 0, 0, 0xFFFE, 0x102, 0x304},
+             {0, 0, 0, 0, 1, 0xFFFF, 0x102, 0x304}, {0x64, 0xFF9B, 0, 0, 0, 0, 0x102, 0x304}}) {
+        EXPECT_FALSE(is_v4_mapped(from_groups(groups).to_bytes())) << from_groups(groups).to_string();
     }
 }
 

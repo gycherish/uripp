@@ -35,8 +35,9 @@ public:
     public:
         using value_type = std::string_view;
         using difference_type = std::ptrdiff_t;
-        using iterator_concept = std::forward_iterator_tag;
-        /// The elements are values, not references, so only an input iterator in the C++17 sense.
+        using iterator_concept = std::bidirectional_iterator_tag;
+        /// The elements are values, not references, so only an input iterator in the C++17 sense: std::prev and a
+        /// negative std::advance need not work, while --it and std::ranges::prev do.
         using iterator_category = std::input_iterator_tag;
 
         constexpr iterator() noexcept = default;
@@ -52,6 +53,13 @@ public:
         constexpr auto operator++() noexcept -> iterator&;
 
         constexpr auto operator++(int) noexcept -> iterator;
+
+        /// Steps to the previous segment, scanning left from the '/' before this one, or from the end of the path at
+        /// end(), to the '/' before that; it takes time linear in the size of that segment. Precondition: the
+        /// iterator is not begin(), checked by assert; without it, the iterator stays as it is.
+        constexpr auto operator--() noexcept -> iterator&;
+
+        constexpr auto operator--(int) noexcept -> iterator;
 
         friend constexpr auto operator==(const iterator& a, const iterator& b) noexcept -> bool {
             return a.m_begin == b.m_begin;
@@ -96,8 +104,17 @@ public:
     /// the empty segment at the end of the path.
     [[nodiscard]] constexpr auto operator[](std::size_t i) const noexcept -> std::string_view;
 
-    /// A lazy forward range of the decoded segments, one new std::string for each segment. A decoded segment may
-    /// contain '/', from "%2F".
+    /// The first segment, in time linear in its size. Precondition: !empty(), checked by assert; without it, the
+    /// result is the empty segment at the end of the path.
+    [[nodiscard]] constexpr auto front() const noexcept -> std::string_view;
+
+    /// The last segment, found by scanning left from the end of the path, in time linear in its size. "/a/b/" ends
+    /// with an empty segment. Precondition: !empty(), checked by assert; without it, the result is the empty segment
+    /// at the end of the path.
+    [[nodiscard]] constexpr auto back() const noexcept -> std::string_view;
+
+    /// A lazy bidirectional range of the decoded segments, one new std::string for each segment, so decoded().back()
+    /// is the decoded last segment. A decoded segment may contain '/', from "%2F".
     [[nodiscard]] auto decoded() const {
         return std::views::transform(
             *this, [](std::string_view segment) -> std::string { return detail::decode_valid(segment, false); });
@@ -110,6 +127,11 @@ private:
     constexpr explicit segments_view(std::string_view path) noexcept : m_path{path} {}
 
     [[nodiscard]] constexpr auto first_segment() const noexcept -> std::size_t { return is_absolute() ? 1 : 0; }
+
+    /// What a precondition violation reads: nothing, at the end of the path.
+    [[nodiscard]] constexpr auto empty_at_end() const noexcept -> std::string_view {
+        return std::string_view{m_path.data() + m_path.size(), 0};
+    }
 
     std::string_view m_path{};
 };

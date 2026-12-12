@@ -1,7 +1,10 @@
 #include "test_support.hpp"
+#include "uripp/detail/access.hpp"
 #include "uripp/detail/offset_table.hpp"
 #include "uripp/detail/parser.hpp"
+#include "uripp/detail/part_tables.hpp"
 #include "uripp/error.hpp"
+#include "uripp/segments_view.hpp"
 #include "uripp/types.hpp"
 
 #include <gtest/gtest.h>
@@ -9,10 +12,13 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
+#include <ostream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -29,7 +35,9 @@ using uripp_test::ends_of;
 using uripp_test::error_of;
 using uripp_test::parsed_offsets;
 
-auto component_of(const offset_table& table, component c, std::string_view text) -> std::optional<std::string_view> {
+/// The component when the table, an offset table or a position table, says it exists, or nothing.
+template <class Table>
+auto component_of(const Table& table, component c, std::string_view text) -> std::optional<std::string_view> {
     if (!table.has(c, text.size())) {
         return std::nullopt;
     }
@@ -565,6 +573,319 @@ TEST(detail_parser, validate_port_path_query_and_fragment) {
     EXPECT_EQ(error_of(validate_component(component::query, "a#")), error::invalid_character);
     EXPECT_TRUE(validate_component(component::fragment, "a?/").has_value());
     EXPECT_EQ(error_of(validate_component(component::fragment, "#")), error::invalid_character);
+}
+
+// The entries for the parts of a URI
+
+using uripp::detail::authority_table;
+using uripp::detail::check_path;
+using uripp::detail::check_query;
+using uripp::detail::origin_form_table;
+using uripp::detail::parse_authority_table;
+using uripp::detail::parse_origin_form_table;
+
+/// The path and the query of an origin-form that must parse; the query is nothing when it is missing.
+struct origin_form_parts {
+    std::string_view path{};
+    std::optional<std::string_view> query{};
+
+    friend auto operator==(const origin_form_parts& a, const origin_form_parts& b) -> bool = default;
+
+    friend auto operator<<(std::ostream& os, const origin_form_parts& p) -> std::ostream& {
+        return os << "path " << p.path << " query " << p.query.value_or("<none>");
+    }
+};
+
+auto origin_form_of(std::string_view text) -> origin_form_parts {
+    const uripp::result<origin_form_table> table = parse_origin_form_table(text);
+    EXPECT_TRUE(table.has_value()) << text << ": " << ::testing::PrintToString(error_of(table));
+    if (!table) {
+        return {};
+    }
+    return {.path = table->slice(component::path, text), .query = component_of(*table, component::query, text)};
+}
+
+auto origin_form_error(std::string_view text) -> std::optional<error> {
+    return error_of(parse_origin_form_table(text));
+}
+
+/// The components of an authority that must parse; a missing one is nothing.
+struct authority_parts {
+    std::optional<std::string_view> userinfo{};
+    std::optional<std::string_view> user{};
+    std::optional<std::string_view> password{};
+    std::string_view host{};
+    host_kind kind{host_kind::name};
+    std::optional<std::string_view> port{};
+
+    friend auto operator==(const authority_parts& a, const authority_parts& b) -> bool = default;
+
+    friend auto operator<<(std::ostream& os, const authority_parts& p) -> std::ostream& {
+        return os << "userinfo " << p.userinfo.value_or("<none>") << " user " << p.user.value_or("<none>")
+                  << " password " << p.password.value_or("<none>") << " host " << p.host << " "
+                  << ::testing::PrintToString(p.kind) << " port " << p.port.value_or("<none>");
+    }
+};
+
+template <class Table> auto authority_parts_of(const Table& table, std::string_view text) -> authority_parts {
+    return {.userinfo = component_of(table, component::userinfo, text),
+        .user = component_of(table, component::user, text),
+        .password = component_of(table, component::password, text),
+        .host = table.slice(component::host, text),
+        .kind = table.host_kind(),
+        .port = component_of(table, component::port, text)};
+}
+
+auto authority_of(std::string_view text) -> authority_parts {
+    const uripp::result<authority_table> table = parse_authority_table(text);
+    EXPECT_TRUE(table.has_value()) << text << ": " << ::testing::PrintToString(error_of(table));
+    if (!table) {
+        return {};
+    }
+    EXPECT_EQ(table->slice(component::authority, text), text);
+    return authority_parts_of(*table, text);
+}
+
+auto authority_error(std::string_view text) -> std::optional<error> { return error_of(parse_authority_table(text)); }
+
+TEST(detail_parser, origin_form_cases) {
+    EXPECT_EQ(origin_form_of("/"), (origin_form_parts{.path = "/"}));
+    EXPECT_EQ(origin_form_of("/a/b?q=1"), (origin_form_parts{.path = "/a/b", .query = "q=1"}));
+    EXPECT_EQ(origin_form_of("/a?"), (origin_form_parts{.path = "/a", .query = ""}));
+    EXPECT_EQ(origin_form_of("/a?b?c"), (origin_form_parts{.path = "/a", .query = "b?c"}));
+    EXPECT_EQ(origin_form_of("//evil.com/x"), (origin_form_parts{.path = "//evil.com/x"}));
+    EXPECT_EQ(origin_form_of("/a:b@c/%41;=?/?:@"), (origin_form_parts{.path = "/a:b@c/%41;=", .query = "/?:@"}));
+
+    // The whole text is the path; its segments start with an empty one.
+    constexpr std::string_view evil = "//evil.com/x";
+    const auto table = parse_origin_form_table(evil);
+    ASSERT_TRUE(table.has_value());
+    EXPECT_EQ(*table, uripp::detail::access::construct<origin_form_table>(std::uint32_t{12}));
+    EXPECT_FALSE(table->has(component::authority, evil.size()));
+    const auto segments = uripp::detail::access::construct<uripp::segments_view>(table->slice(component::path, evil));
+    EXPECT_EQ(std::vector<std::string_view>(segments.begin(), segments.end()),
+        (std::vector<std::string_view>{"", "evil.com", "x"}));
+
+    for (const std::string_view text : {"", "a/b", "*"}) {
+        EXPECT_EQ(origin_form_error(text), error::missing_leading_slash) << text;
+    }
+    for (const std::string_view text : {"/a#f", "/a?b#f", "/a#%zz", "/#", "/?#", "/a?b#c#d"}) {
+        EXPECT_EQ(origin_form_error(text), error::fragment_not_allowed) << text;
+    }
+    for (const std::string_view text : {"/a b", "//[::1]/", "/a?b c", "/a b#f"}) {
+        EXPECT_EQ(origin_form_error(text), error::invalid_character) << text;
+    }
+    EXPECT_EQ(origin_form_error("/a%zz"), error::invalid_percent_encoding);
+    EXPECT_EQ(origin_form_error("/a?%2"), error::invalid_percent_encoding);
+}
+
+TEST(detail_parser, origin_form_reports_the_first_offending_byte_from_the_left) {
+    EXPECT_EQ(origin_form_error("/a%zz b"), error::invalid_percent_encoding);
+    EXPECT_EQ(origin_form_error("/a b%zz"), error::invalid_character);
+    EXPECT_EQ(origin_form_error("/a?%zz#"), error::invalid_percent_encoding);
+    EXPECT_EQ(origin_form_error("/a?b#%zz"), error::fragment_not_allowed);
+    EXPECT_EQ(origin_form_error("/a[#"), error::invalid_character);
+    // Only the length comes before the leading '/'.
+    EXPECT_EQ(origin_form_error("%zz"), error::missing_leading_slash);
+    EXPECT_EQ(origin_form_error(" /a"), error::missing_leading_slash);
+    EXPECT_EQ(origin_form_error("#"), error::missing_leading_slash);
+    EXPECT_EQ(origin_form_error("?a"), error::missing_leading_slash);
+}
+
+TEST(detail_parser, authority_cases) {
+    EXPECT_EQ(authority_of("example.com:443"), (authority_parts{.host = "example.com", .port = "443"}));
+    EXPECT_EQ(authority_of("127.0.0.1:8080"),
+        (authority_parts{.host = "127.0.0.1", .kind = host_kind::ipv4, .port = "8080"}));
+    EXPECT_EQ(authority_of("[::1]:443"), (authority_parts{.host = "[::1]", .kind = host_kind::ipv6, .port = "443"}));
+    EXPECT_EQ(authority_of("[v1.x]"), (authority_parts{.host = "[v1.x]", .kind = host_kind::ipvfuture}));
+    EXPECT_EQ(authority_of("localhost"), (authority_parts{.host = "localhost"}));
+    EXPECT_EQ(authority_of("h:"), (authority_parts{.host = "h", .port = ""}));
+    EXPECT_EQ(authority_of("u@h:1"), (authority_parts{.userinfo = "u", .user = "u", .host = "h", .port = "1"}));
+    EXPECT_EQ(authority_of("u:p@h:80"),
+        (authority_parts{.userinfo = "u:p", .user = "u", .password = "p", .host = "h", .port = "80"}));
+    EXPECT_EQ(authority_of("@h"), (authority_parts{.userinfo = "", .user = "", .host = "h"}));
+    EXPECT_EQ(authority_of("a,b"), (authority_parts{.host = "a,b"}));
+    EXPECT_EQ(authority_of(""), (authority_parts{.host = ""}));
+
+    using uripp::detail::access;
+    EXPECT_EQ(parse_authority_table("u:p@h:80"),
+        access::construct<authority_table>(std::uint32_t{1}, std::uint32_t{4}, std::uint32_t{5}, host_kind::name));
+    EXPECT_EQ(parse_authority_table("@h"),
+        access::construct<authority_table>(std::uint32_t{0}, std::uint32_t{1}, std::uint32_t{2}, host_kind::name));
+    EXPECT_EQ(parse_authority_table("[::1]:443"),
+        access::construct<authority_table>(std::uint32_t{0}, std::uint32_t{0}, std::uint32_t{5}, host_kind::ipv6));
+    EXPECT_EQ(parse_authority_table(""), authority_table{});
+
+    for (const std::string_view text : {"h/x", "h?x", "h#x", "a b", "a@b@c", "[::1]/x", "u/v@h", "[::1]]"}) {
+        EXPECT_EQ(authority_error(text), error::invalid_character) << text;
+    }
+    EXPECT_EQ(authority_error("h:x y@z"), error::invalid_character); // the space is in the userinfo
+    for (const std::string_view text : {"[::1", "[::1/x]", "[]", "[1.2.3.4]", "u@[x]:y"}) {
+        EXPECT_EQ(authority_error(text), error::invalid_ip_literal) << text;
+    }
+    for (const std::string_view text : {"h:8x", "h:80:90", "h:80/x", "[::1]:x", "h:%38"}) {
+        EXPECT_EQ(authority_error(text), error::invalid_port) << text;
+    }
+    EXPECT_EQ(authority_error("h%zz"), error::invalid_percent_encoding);
+    EXPECT_EQ(authority_error("%zz@[x]:y"), error::invalid_percent_encoding);
+}
+
+TEST(detail_parser, authority_entry_fails_as_validate_component_does) {
+    std::vector<std::string> texts{"h/x", "h?x", "h#x", "a b", "a@b@c", "[::1]/x", "h:x y@z", "[::1", "[::1/x]", "h:8x",
+        "h:80:90", "h:80/x", "h%zz", "example.com:443", "u:p@h:80", ""};
+    std::vector<std::string> bytes;
+    for (const char c : std::string_view{"u:@h[]1v.%2F/?# "}) {
+        bytes.emplace_back(1, c);
+    }
+    for (std::string& text : uripp_test::random_texts(bytes, 10, 20'000)) {
+        texts.push_back(std::move(text));
+    }
+    for (const std::string& text : texts) {
+        EXPECT_EQ(error_of(parse_authority_table(text)), error_of(validate_component(component::authority, text)))
+            << text;
+    }
+}
+
+TEST(detail_parser, authority_entry_agrees_with_parsing_after_two_slashes) {
+    std::vector<std::string> bytes;
+    for (const char c : std::string_view{"u:@h[]1v.%2F "}) {
+        bytes.emplace_back(1, c);
+    }
+    bytes.emplace_back("::1");
+    bytes.emplace_back("127.0.0.1");
+    std::size_t successes = 0;
+    for (const std::string& text : uripp_test::random_texts(bytes, 8, 50'000)) {
+        SCOPED_TRACE(text);
+        const std::string uri = "//" + text;
+        const auto offsets = parse_offsets(uri);
+        const auto table = parse_authority_table(text);
+        ASSERT_EQ(error_of(table), error_of(offsets));
+        if (!table) {
+            continue;
+        }
+        ++successes;
+        EXPECT_EQ(authority_parts_of(*table, text), authority_parts_of(*offsets, uri));
+        EXPECT_EQ(table->slice(component::authority, text), offsets->slice(component::authority, uri));
+    }
+    EXPECT_GT(successes, 1000U);
+}
+
+TEST(detail_parser, origin_form_agrees_with_parsing_as_a_uri_reference) {
+    std::size_t successes = 0;
+    for (const std::string& rest : uripp_test::all_texts("a/?#%2 ", 5)) {
+        const std::string text = "/" + rest;
+        SCOPED_TRACE(text);
+        const auto table = parse_origin_form_table(text);
+        if (text.starts_with("//")) {
+            // There a URI reference has an authority; only the errors of its path and query can agree.
+            continue;
+        }
+        const auto offsets = parse_offsets(text);
+        const std::size_t hash = text.find('#');
+        if (error_of(table) == error::fragment_not_allowed) {
+            EXPECT_TRUE(parse_offsets(std::string_view{text}.substr(0, hash)).has_value());
+            continue;
+        }
+        ASSERT_EQ(error_of(table), error_of(offsets));
+        if (!table) {
+            continue;
+        }
+        ++successes;
+        EXPECT_EQ(hash, std::string::npos);
+        EXPECT_EQ(table->slice(component::path, text), offsets->slice(component::path, text));
+        EXPECT_EQ(component_of(*table, component::query, text), component_of(*offsets, component::query, text));
+    }
+    EXPECT_GT(successes, 100U);
+}
+
+TEST(detail_parser, path_and_query_cases) {
+    for (const std::string_view path : {"a:b/c", "//a", "", "/", "a//b", "%41/@:;=", "/.."}) {
+        EXPECT_EQ(error_of(check_path(path)), std::nullopt) << path;
+    }
+    EXPECT_EQ(error_of(check_path("a?b")), error::invalid_character);
+    EXPECT_EQ(error_of(check_path("a#b")), error::invalid_character);
+    EXPECT_EQ(error_of(check_path("a[b")), error::invalid_character);
+    EXPECT_EQ(error_of(check_path("a%zz")), error::invalid_percent_encoding);
+    EXPECT_EQ(error_of(check_path("a%zz b")), error::invalid_percent_encoding);
+    EXPECT_EQ(error_of(check_path("a b%zz")), error::invalid_character);
+
+    for (const std::string_view query : {"a=1&b", "b?c", "", "/?:@", "a=%41;b+c"}) {
+        EXPECT_EQ(error_of(check_query(query)), std::nullopt) << query;
+    }
+    EXPECT_EQ(error_of(check_query("a#b")), error::invalid_character);
+    EXPECT_EQ(error_of(check_query("a[b")), error::invalid_character);
+    EXPECT_EQ(error_of(check_query("%2")), error::invalid_percent_encoding);
+    EXPECT_EQ(error_of(check_query("a%zz#")), error::invalid_percent_encoding);
+    EXPECT_EQ(error_of(check_query("a#%zz")), error::invalid_character);
+}
+
+TEST(detail_parser, path_and_query_entries_agree_with_origin_form) {
+    for (const std::string& text : uripp_test::all_texts("a/?#%2:[", 4)) {
+        SCOPED_TRACE(text);
+        const std::string_view whole{text};
+        const std::string_view path = whole.substr(0, whole.find_first_of("?#"));
+        EXPECT_EQ(error_of(check_path(path)), error_of(parse_origin_form_table("/" + std::string{path})));
+        const std::string_view query = whole.substr(0, whole.find('#'));
+        EXPECT_EQ(error_of(check_query(query)), error_of(parse_origin_form_table("/?" + std::string{query})));
+    }
+}
+
+TEST(detail_parser, forbidden_bytes_are_invalid_in_every_part) {
+    for (const char b : uripp_test::never_allowed()) {
+        SCOPED_TRACE(static_cast<int>(static_cast<unsigned char>(b)));
+        const auto with = [b](std::string_view prefix, std::string_view suffix) -> std::string {
+            std::string text{prefix};
+            text.push_back(b);
+            text += suffix;
+            return text;
+        };
+        EXPECT_EQ(origin_form_error(with("/", "a")), error::invalid_character);
+        EXPECT_EQ(origin_form_error(with("/a?", "")), error::invalid_character);
+        EXPECT_EQ(origin_form_error(with("", "/")), error::missing_leading_slash);
+        EXPECT_EQ(authority_error(with("", "")), error::invalid_character);
+        EXPECT_EQ(authority_error(with("u", "@h")), error::invalid_character);
+        EXPECT_EQ(authority_error(with("h:1", "")), error::invalid_port);
+        EXPECT_EQ(authority_error(with("[v1.", "]")), error::invalid_ip_literal);
+        EXPECT_EQ(error_of(check_path(with("a/", ""))), error::invalid_character);
+        EXPECT_EQ(error_of(check_query(with("a=", ""))), error::invalid_character);
+    }
+}
+
+TEST(detail_parser, part_entries_reject_input_longer_than_the_limit_whatever_its_content) {
+    const std::string bad(5, '\0');
+    EXPECT_EQ(error_of(parse_origin_form_table(bad, 4)), error::input_too_long);
+    EXPECT_EQ(error_of(parse_origin_form_table(bad, 5)), error::missing_leading_slash);
+    EXPECT_EQ(error_of(parse_authority_table(bad, 4)), error::input_too_long);
+    EXPECT_EQ(error_of(parse_authority_table(bad, 5)), error::invalid_character);
+    EXPECT_EQ(error_of(check_path(bad, 4)), error::input_too_long);
+    EXPECT_EQ(error_of(check_path(bad, 5)), error::invalid_character);
+    EXPECT_EQ(error_of(check_query(bad, 4)), error::input_too_long);
+    EXPECT_EQ(error_of(check_query(bad, 5)), error::invalid_character);
+
+    EXPECT_EQ(error_of(parse_origin_form_table("", 0)), error::missing_leading_slash);
+    EXPECT_EQ(error_of(parse_origin_form_table("/", 0)), error::input_too_long);
+    EXPECT_TRUE(parse_origin_form_table("/", 1).has_value());
+    EXPECT_TRUE(parse_authority_table("", 0).has_value());
+    EXPECT_EQ(error_of(parse_authority_table("h", 0)), error::input_too_long);
+    EXPECT_TRUE(check_path("", 0).has_value());
+    EXPECT_EQ(error_of(check_path("a", 0)), error::input_too_long);
+    EXPECT_TRUE(check_query("", 0).has_value());
+    EXPECT_EQ(error_of(check_query("a", 0)), error::input_too_long);
+}
+
+TEST(detail_parser, part_entries_take_a_limit_above_max_length_as_max_length) {
+    constexpr std::size_t largest = std::numeric_limits<std::size_t>::max();
+    EXPECT_TRUE(parse_origin_form_table("/a?b", largest).has_value());
+    EXPECT_TRUE(parse_authority_table("u@h:1", largest).has_value());
+    EXPECT_TRUE(check_path("a/b", largest).has_value());
+    EXPECT_TRUE(check_query("a=b", largest).has_value());
+
+    // The default limit, max_length, passes any text shorter than it.
+    const std::string long_path = "/" + std::string(8'000'000, 'a');
+    EXPECT_EQ(origin_form_of(long_path).path.size(), long_path.size());
+    EXPECT_TRUE(parse_authority_table(std::string_view{long_path}.substr(1)).has_value());
+    EXPECT_TRUE(check_path(long_path).has_value());
+    EXPECT_TRUE(check_query(long_path).has_value());
 }
 
 } // namespace

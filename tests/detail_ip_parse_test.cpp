@@ -2,6 +2,7 @@
 #include "uripp/detail/ip_parse.hpp"
 #include "uripp/error.hpp"
 #include "uripp/ip_address.hpp"
+#include "uripp/types.hpp"
 
 #include <gtest/gtest.h>
 
@@ -18,8 +19,8 @@
 namespace {
 
 using uripp::error;
-using uripp::ipv4_address;
-using uripp::ipv6_address;
+using uripp::host_kind;
+using uripp::detail::host_address_kind;
 using uripp::detail::parse_ipv4;
 using uripp::detail::parse_ipv6;
 using uripp::detail::parse_ipvfuture;
@@ -29,6 +30,7 @@ using uripp_test::from_groups;
 using uripp_test::random_texts;
 
 using bytes4 = std::array<std::uint8_t, 4>;
+using bytes16 = std::array<std::uint8_t, 16>;
 
 // A reference recognizer written straight from the ABNF of RFC 3986 appendix A. A pattern runs from every start
 // position at once: given the positions where a match may start, it returns every position where one can end.
@@ -160,6 +162,8 @@ auto matches(const pattern& p, std::string_view text) -> bool {
     return run(p, text, positions{1})[text.size()];
 }
 
+auto octets(const std::array<std::uint16_t, 8>& groups) -> bytes16 { return from_groups(groups).to_bytes(); }
+
 /// Checks parse_ipv6 against the reference: the same verdict; a valid address round-trips through its text, and an
 /// invalid one is invalid_ip_literal.
 auto check_ipv6_against_reference(std::string_view text) -> void {
@@ -167,7 +171,7 @@ auto check_ipv6_against_reference(std::string_view text) -> void {
     const bool valid = matches(reference().ipv6, text);
     ASSERT_EQ(parsed.has_value(), valid) << text;
     if (valid) {
-        EXPECT_EQ(parse_ipv6(parsed->to_string()), *parsed) << text;
+        EXPECT_EQ(parse_ipv6(uripp::ipv6_address{*parsed}.to_string()), *parsed) << text;
         return;
     }
     EXPECT_EQ(parsed.error(), error::invalid_ip_literal) << text;
@@ -194,10 +198,10 @@ TEST(detail_ip_parse, scan_dec_octet_reads_0_to_255_without_a_leading_zero) {
 }
 
 TEST(detail_ip_parse, parse_ipv4_accepts_four_dec_octets) {
-    EXPECT_EQ(parse_ipv4("0.0.0.0"), ipv4_address{});
-    EXPECT_EQ(parse_ipv4("127.0.0.1"), ipv4_address{std::uint32_t{0x7F000001}});
-    EXPECT_EQ(parse_ipv4("255.255.255.255"), ipv4_address{std::uint32_t{0xFFFFFFFF}});
-    EXPECT_EQ(parse_ipv4("249.250.199.200"), (ipv4_address{bytes4{249, 250, 199, 200}}));
+    EXPECT_EQ(parse_ipv4("0.0.0.0"), (bytes4{0, 0, 0, 0}));
+    EXPECT_EQ(parse_ipv4("127.0.0.1"), (bytes4{127, 0, 0, 1}));
+    EXPECT_EQ(parse_ipv4("255.255.255.255"), (bytes4{255, 255, 255, 255}));
+    EXPECT_EQ(parse_ipv4("249.250.199.200"), (bytes4{249, 250, 199, 200}));
 }
 
 TEST(detail_ip_parse, parse_ipv4_rejects_other_forms_as_host_names) {
@@ -219,31 +223,31 @@ TEST(detail_ip_parse, parse_ipv4_agrees_with_the_reference_grammar) {
 }
 
 TEST(detail_ip_parse, parse_ipv6_accepts_valid_cases) {
-    EXPECT_EQ(parse_ipv6("::"), ipv6_address{});
-    EXPECT_EQ(parse_ipv6("::1"), from_groups({0, 0, 0, 0, 0, 0, 0, 1}));
-    EXPECT_EQ(parse_ipv6("1::"), from_groups({1, 0, 0, 0, 0, 0, 0, 0}));
-    EXPECT_EQ(parse_ipv6("1:2:3:4:5:6:7::"), from_groups({1, 2, 3, 4, 5, 6, 7, 0}));
-    EXPECT_EQ(parse_ipv6("::1:2:3:4:5:6:7"), from_groups({0, 1, 2, 3, 4, 5, 6, 7}));
-    EXPECT_EQ(parse_ipv6("1:2:3:4:5:6:7:8"), from_groups({1, 2, 3, 4, 5, 6, 7, 8}));
-    EXPECT_EQ(parse_ipv6("::ffff:192.0.2.1"), from_groups({0, 0, 0, 0, 0, 0xFFFF, 0xC000, 0x201}));
-    EXPECT_EQ(parse_ipv6("1:2:3:4:5:6:1.2.3.4"), from_groups({1, 2, 3, 4, 5, 6, 0x102, 0x304}));
-    EXPECT_EQ(parse_ipv6("1:2:3:4:5::1.2.3.4"), from_groups({1, 2, 3, 4, 5, 0, 0x102, 0x304}));
-    EXPECT_EQ(parse_ipv6("FE80::A"), from_groups({0xFE80, 0, 0, 0, 0, 0, 0, 0xA}));
+    EXPECT_EQ(parse_ipv6("::"), bytes16{});
+    EXPECT_EQ(parse_ipv6("::1"), octets({0, 0, 0, 0, 0, 0, 0, 1}));
+    EXPECT_EQ(parse_ipv6("1::"), octets({1, 0, 0, 0, 0, 0, 0, 0}));
+    EXPECT_EQ(parse_ipv6("1:2:3:4:5:6:7::"), octets({1, 2, 3, 4, 5, 6, 7, 0}));
+    EXPECT_EQ(parse_ipv6("::1:2:3:4:5:6:7"), octets({0, 1, 2, 3, 4, 5, 6, 7}));
+    EXPECT_EQ(parse_ipv6("1:2:3:4:5:6:7:8"), octets({1, 2, 3, 4, 5, 6, 7, 8}));
+    EXPECT_EQ(parse_ipv6("::ffff:192.0.2.1"), octets({0, 0, 0, 0, 0, 0xFFFF, 0xC000, 0x201}));
+    EXPECT_EQ(parse_ipv6("1:2:3:4:5:6:1.2.3.4"), octets({1, 2, 3, 4, 5, 6, 0x102, 0x304}));
+    EXPECT_EQ(parse_ipv6("1:2:3:4:5::1.2.3.4"), octets({1, 2, 3, 4, 5, 0, 0x102, 0x304}));
+    EXPECT_EQ(parse_ipv6("FE80::A"), octets({0xFE80, 0, 0, 0, 0, 0, 0, 0xA}));
     EXPECT_EQ(parse_ipv6("fe80::a"), parse_ipv6("FE80::A"));
 }
 
 TEST(detail_ip_parse, parse_ipv6_accepts_other_valid_forms) {
     EXPECT_EQ(parse_ipv6("0:0::1"), parse_ipv6("::1"));
-    EXPECT_EQ(parse_ipv6("2001:0DB8:0000:0000:0000:0000:0000:0001"), from_groups({0x2001, 0xDB8, 0, 0, 0, 0, 0, 1}));
-    EXPECT_EQ(parse_ipv6("1:2::7:8"), from_groups({1, 2, 0, 0, 0, 0, 7, 8}));
-    EXPECT_EQ(parse_ipv6("1:2:3:4:5:6::8"), from_groups({1, 2, 3, 4, 5, 6, 0, 8}));
-    EXPECT_EQ(parse_ipv6("1::3:4:5:6:7:8"), from_groups({1, 0, 3, 4, 5, 6, 7, 8}));
-    EXPECT_EQ(parse_ipv6("::1.2.3.4"), from_groups({0, 0, 0, 0, 0, 0, 0x102, 0x304}));
-    EXPECT_EQ(parse_ipv6("::0.0.0.0"), ipv6_address{});
-    EXPECT_EQ(parse_ipv6("1::255.255.255.255"), from_groups({1, 0, 0, 0, 0, 0, 0xFFFF, 0xFFFF}));
-    EXPECT_EQ(parse_ipv6("aBcD:EfAb::"), from_groups({0xABCD, 0xEFAB, 0, 0, 0, 0, 0, 0}));
+    EXPECT_EQ(parse_ipv6("2001:0DB8:0000:0000:0000:0000:0000:0001"), octets({0x2001, 0xDB8, 0, 0, 0, 0, 0, 1}));
+    EXPECT_EQ(parse_ipv6("1:2::7:8"), octets({1, 2, 0, 0, 0, 0, 7, 8}));
+    EXPECT_EQ(parse_ipv6("1:2:3:4:5:6::8"), octets({1, 2, 3, 4, 5, 6, 0, 8}));
+    EXPECT_EQ(parse_ipv6("1::3:4:5:6:7:8"), octets({1, 0, 3, 4, 5, 6, 7, 8}));
+    EXPECT_EQ(parse_ipv6("::1.2.3.4"), octets({0, 0, 0, 0, 0, 0, 0x102, 0x304}));
+    EXPECT_EQ(parse_ipv6("::0.0.0.0"), bytes16{});
+    EXPECT_EQ(parse_ipv6("1::255.255.255.255"), octets({1, 0, 0, 0, 0, 0, 0xFFFF, 0xFFFF}));
+    EXPECT_EQ(parse_ipv6("aBcD:EfAb::"), octets({0xABCD, 0xEFAB, 0, 0, 0, 0, 0, 0}));
     EXPECT_EQ(parse_ipv6("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255"),
-        from_groups({0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}));
+        octets({0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}));
 }
 
 TEST(detail_ip_parse, parse_ipv6_rejects_invalid_cases) {
@@ -340,6 +344,47 @@ TEST(detail_ip_parse, parse_ipvfuture_rejects_invalid_texts) {
     for (const std::string_view text : {"", "x1.a", "1.a", "v", "v.a", "vg.a", "v1", "v1x.a", "v1:a", "v1.", "v1.a%41",
              "v1.a/b", "v1.a]", "v1.[", "v1.a b"}) {
         EXPECT_EQ(error_of(parse_ipvfuture(text)), error::invalid_ip_literal) << text;
+    }
+}
+
+TEST(detail_ip_parse, host_address_kind_recognizes_ipv6_and_ipv4) {
+    for (const std::string_view text : {"::1", "2001:DB8::1", "::ffff:192.0.2.1", "1:2:3:4:5:6:7:8"}) {
+        EXPECT_EQ(host_address_kind(text), host_kind::ipv6) << text;
+    }
+    for (const std::string_view text : {"192.0.2.1", "0.0.0.0", "255.255.255.255"}) {
+        EXPECT_EQ(host_address_kind(text), host_kind::ipv4) << text;
+    }
+}
+
+TEST(detail_ip_parse, host_address_kind_takes_any_other_text_as_a_name) {
+    for (const std::string_view text : {"", "example.com", "1.2.3.04", "0x7f.0.0.1", "2130706433", "1.2.3"}) {
+        EXPECT_EQ(host_address_kind(text), host_kind::name) << text;
+    }
+}
+
+TEST(detail_ip_parse, host_address_kind_takes_ipvfuture_text_as_a_name) {
+    for (const std::string_view text : {"va.gov", "vc.ru", "v2.example.com", "v1.x", "V1.x"}) {
+        EXPECT_TRUE(parse_ipvfuture(text).has_value()) << text;
+        EXPECT_EQ(host_address_kind(text), host_kind::name) << text;
+    }
+}
+
+TEST(detail_ip_parse, host_address_kind_takes_bracketed_zoned_or_ported_text_as_a_name) {
+    for (const std::string_view text : {"[::1]", "[v1.x]", "fe80::1%eth0", "fe80::1%25eth0", "1.2.3.4:80", " ::1"}) {
+        EXPECT_EQ(host_address_kind(text), host_kind::name) << text;
+    }
+}
+
+TEST(detail_ip_parse, host_address_kind_agrees_with_the_parse_functions) {
+    std::vector<std::string> texts = all_texts("01.:v", 6);
+    const std::vector<std::string> more = random_texts(
+        {"0", "1", "a", "f", "v", "V", "ffff", "255", "256", ".", ":", "::", "1.2.3.4", "%", "[", "]", "x"}, 12, 4000);
+    texts.insert(texts.end(), more.begin(), more.end());
+    for (const std::string& text : texts) {
+        const host_kind kind = host_address_kind(text);
+        EXPECT_EQ(kind == host_kind::ipv6, parse_ipv6(text).has_value()) << text;
+        EXPECT_EQ(kind == host_kind::ipv4, parse_ipv4(text).has_value()) << text;
+        EXPECT_TRUE(kind == host_kind::ipv6 || kind == host_kind::ipv4 || kind == host_kind::name) << text;
     }
 }
 

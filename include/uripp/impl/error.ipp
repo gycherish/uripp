@@ -35,9 +35,9 @@ inline auto uri_error_category() noexcept -> const std::error_category& {
             case uripp::error::scheme_not_allowed:
                 return "a relative reference cannot have a scheme";
             case uripp::error::fragment_not_allowed:
-                return "an absolute URI cannot have a fragment";
+                return "an absolute URI or an origin-form cannot have a fragment";
             case uripp::error::invalid_ip_literal:
-                return "the IP literal is not a valid IPv6 address or IPvFuture, or lacks ']'";
+                return "the IP literal or the IP address text is not valid";
             case uripp::error::invalid_port:
                 return "the port contains a character other than a digit";
             case uripp::error::colon_in_first_segment:
@@ -50,6 +50,10 @@ inline auto uri_error_category() noexcept -> const std::error_category& {
                 return "the query has more parameters than the limit";
             case uripp::error::base_not_uri:
                 return "the base of reference resolution has no scheme";
+            case uripp::error::missing_leading_slash:
+                return "the origin-form does not start with '/'";
+            case uripp::error::no_space:
+                return "the buffer is too small for the result";
             }
             return "unknown error";
         }

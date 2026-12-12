@@ -121,16 +121,16 @@ constexpr auto check_authority(std::string_view text, std::size_t begin, const a
 }
 
 constexpr auto split_authority(std::string_view value) noexcept -> result<authority_split> {
-    const authority_marks marks = scan_authority(value, 0, false);
-    const result<authority_ends> ends = check_authority(value, 0, marks);
+    const result<authority_ends> ends = check_authority(value, 0, scan_authority(value, 0, false));
     if (!ends) {
         return std::unexpected{ends.error()};
     }
+    // As in an offset table: a userinfo puts its '@' before the host, and its password is a ':' and at least the '@'.
     authority_split split{.host = text_range{.begin = ends->host_begin, .end = ends->host_end}};
-    if (marks.at != no_position) {
+    if (ends->host_begin > ends->user_end) {
         split.user = text_range{.begin = 0, .end = ends->user_end};
-        if (marks.userinfo_colon != no_position) {
-            split.password = text_range{.begin = marks.userinfo_colon + 1, .end = marks.at};
+        if (ends->host_begin - ends->user_end >= 2) {
+            split.password = text_range{.begin = ends->user_end + 1, .end = ends->host_begin - 1};
         }
     }
     if (ends->host_end < ends->end) {

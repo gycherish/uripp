@@ -119,6 +119,63 @@ constexpr auto parse_offsets(std::string_view text, grammar g, std::size_t max_i
     return access::construct<offset_table>(offsets, authority.kind);
 }
 
+constexpr auto parse_origin_form_table(std::string_view text, std::size_t max_input_length) noexcept
+    -> result<origin_form_table> {
+    const std::size_t n = text.size();
+    if (n > input_limit(max_input_length)) {
+        return std::unexpected{error::input_too_long};
+    }
+    const char* const p = text.data();
+    if (n == 0 || p[0] != '/') {
+        return std::unexpected{error::missing_leading_slash};
+    }
+
+    // The same reads as a path and a query of parse_offsets, but a leading "//" starts no authority.
+    const result<std::size_t> path_end = skip_allowed(text, 0, path_chars);
+    if (!path_end) {
+        return std::unexpected{path_end.error()};
+    }
+    std::size_t pos = *path_end;
+    if (pos < n && p[pos] == '?') {
+        const result<std::size_t> query_end = skip_allowed(text, pos + 1, query_chars);
+        if (!query_end) {
+            return std::unexpected{query_end.error()};
+        }
+        pos = *query_end;
+    }
+    if (pos < n) {
+        return std::unexpected{p[pos] == '#' ? error::fragment_not_allowed : error::invalid_character};
+    }
+
+    const result<std::uint32_t> offset = to_offset(*path_end, error::input_too_long);
+    if (!offset) {
+        return std::unexpected{offset.error()};
+    }
+    return access::construct<origin_form_table>(*offset);
+}
+
+constexpr auto parse_authority_table(std::string_view text, std::size_t max_input_length) noexcept
+    -> result<authority_table> {
+    if (text.size() > input_limit(max_input_length)) {
+        return std::unexpected{error::input_too_long};
+    }
+    // The first step of split_authority: the authority ends at the end of the text.
+    const result<authority_ends> ends = check_authority(text, 0, scan_authority(text, 0, false));
+    if (!ends) {
+        return std::unexpected{ends.error()};
+    }
+    const std::array<std::size_t, 3> positions{ends->user_end, ends->host_begin, ends->host_end};
+    std::array<std::uint32_t, 3> offsets{};
+    for (std::size_t k = 0; k < positions.size(); ++k) {
+        const result<std::uint32_t> offset = to_offset(positions[k], error::input_too_long);
+        if (!offset) {
+            return std::unexpected{offset.error()};
+        }
+        offsets[k] = *offset;
+    }
+    return access::construct<authority_table>(offsets[0], offsets[1], offsets[2], ends->kind);
+}
+
 constexpr auto validate_component(component c, std::string_view value) noexcept -> result<void> {
     const std::size_t n = value.size();
     switch (c) {
@@ -167,6 +224,20 @@ constexpr auto validate_component(component c, std::string_view value) noexcept 
         return validate(value, fragment_chars);
     }
     return {};
+}
+
+constexpr auto check_path(std::string_view text, std::size_t max_input_length) noexcept -> result<void> {
+    if (text.size() > input_limit(max_input_length)) {
+        return std::unexpected{error::input_too_long};
+    }
+    return validate_component(component::path, text);
+}
+
+constexpr auto check_query(std::string_view text, std::size_t max_input_length) noexcept -> result<void> {
+    if (text.size() > input_limit(max_input_length)) {
+        return std::unexpected{error::input_too_long};
+    }
+    return validate_component(component::query, text);
 }
 
 } // namespace uripp::detail

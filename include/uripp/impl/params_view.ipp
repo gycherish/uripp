@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstddef>
 #include <expected>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -19,6 +20,32 @@ constexpr auto params_view::iterator::operator++() noexcept -> iterator& {
 constexpr auto params_view::iterator::operator++(int) noexcept -> iterator {
     const iterator old = *this;
     ++*this;
+    return old;
+}
+
+constexpr auto params_view::iterator::operator--() noexcept -> iterator& {
+    const std::size_t n = m_query.size();
+    // At end() of an empty query, end() is begin() too.
+    const bool at_begin = m_begin > n ? n == 0 : m_begin == 0;
+    assert(!at_begin);
+    if (at_begin) {
+        return *this;
+    }
+    const std::size_t end = m_begin > n ? n : m_begin - 1;
+    const char* const p = m_query.data();
+    std::size_t begin = end;
+    while (begin > 0 && !detail::is_param_separator(p[begin - 1], m_semicolon)) {
+        --begin;
+    }
+    // As when stepping forward, find_end finds the first '='; it stops at `end`.
+    m_begin = begin;
+    find_end();
+    return *this;
+}
+
+constexpr auto params_view::iterator::operator--(int) noexcept -> iterator {
+    const iterator old = *this;
+    --*this;
     return old;
 }
 
@@ -80,6 +107,37 @@ constexpr auto params_view::find(std::string_view key) const noexcept -> iterato
         }
     }
     return last;
+}
+
+constexpr auto params_view::find_last(std::string_view key) const noexcept -> iterator {
+    const iterator first = begin();
+    iterator it = end();
+    while (it != first) {
+        --it;
+        if (detail::param_key_equals(it->key(), key, m_rules)) {
+            return it;
+        }
+    }
+    return end();
+}
+
+constexpr auto params_view::count(std::string_view key) const noexcept -> std::size_t {
+    std::size_t matches = 0;
+    const iterator last = end();
+    for (iterator it = begin(); it != last; ++it) {
+        if (detail::param_key_equals(it->key(), key, m_rules)) {
+            ++matches;
+        }
+    }
+    return matches;
+}
+
+inline auto params_view::get_or(std::string_view key, std::string_view fallback) const -> std::string {
+    const iterator it = find(key);
+    if (it == end()) {
+        return std::string{fallback};
+    }
+    return it->decoded_value();
 }
 
 inline auto params_view::to_vector() const -> result<std::vector<param_view>> {

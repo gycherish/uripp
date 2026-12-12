@@ -1,5 +1,6 @@
 // Host identification: the kind of the host, decided by RFC 3986 whatever the scheme; the numbers of IP addresses
-// and the RFC 5952 text of IPv6; the parts of an IPvFuture; and the decoded host name, checked for delimiters.
+// and the RFC 5952 text of IPv6; the parts of an IPvFuture; the decoded host name, checked for delimiters; and an IP
+// address text parsed alone, with the checks for loopback and other special addresses.
 
 #include "uripp.hpp"
 
@@ -70,5 +71,28 @@ auto main() -> int { // NOLINT(bugprone-exception-escape): an exception from std
         return 1;
     }
     std::cout << std::format("{}: has a host {}, empty {}\n", empty->text(), empty->has_host(), empty->host().empty());
+
+    // An address text alone, without brackets, follows the same rules as a host: "0177.0.0.1" is no IPv4 address.
+    const uripp::result<uripp::ipv4_address> ipv4 = uripp::parse_ipv4_address("127.0.0.53");
+    if (!ipv4) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(ipv4.error()).message());
+        return 1;
+    }
+    const uripp::ipv6_address mapped{*ipv4};
+    std::cout << std::format(
+        "{}: loopback {}, IPv4-mapped {}\n", ipv4->to_string(), ipv4->is_loopback(), mapped.to_string());
+    const uripp::result<uripp::ipv6_address> ipv6 = uripp::parse_ipv6_address("0:0:0:0:0:0:0:1");
+    if (!ipv6) {
+        std::cout << std::format("unexpected error: {}\n", make_error_code(ipv6.error()).message());
+        return 1;
+    }
+    std::cout << std::format("{}: loopback {}, equal to loopback() {}\n", ipv6->to_string(), ipv6->is_loopback(),
+        *ipv6 == uripp::ipv6_address::loopback());
+    const uripp::result<uripp::ipv4_address> octal = uripp::parse_ipv4_address("0177.0.0.1");
+    if (octal) {
+        std::cout << "unexpected success\n";
+        return 1;
+    }
+    std::cout << std::format("0177.0.0.1: {}\n", make_error_code(octal.error()).message());
     return 0;
 }

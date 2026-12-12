@@ -123,7 +123,7 @@ inline auto rewrite_params(std::string& text, const offset_table& offsets, const
     bool in_place = !keep_first || new_size <= text.capacity();
     if (keep_first) {
         for (const piece& p : *value) {
-            in_place = in_place && !overlaps(p.source(), text);
+            in_place = in_place && p.independent_of(text);
         }
     }
     if (in_place) {
