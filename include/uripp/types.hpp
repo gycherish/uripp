@@ -65,6 +65,28 @@ struct decode_options {
     bool plus_as_space{false};
 };
 
+/// The steps of normalization of RFC 3986 sections 6.2.2 and 6.2.3, each on or off. Whichever are on, they run in the
+/// order of the members. All off is no normalization: comparison byte for byte.
+struct normalize_steps {
+    bool lowercase_scheme{};
+    /// A "%XX" that encodes an unreserved byte becomes that byte, in every component.
+    bool decode_unreserved{};
+    /// The hexadecimal digits of every other "%XX" become uppercase.
+    bool uppercase_percent_encoding{};
+    /// ASCII letters outside the "%XX" of the host become lowercase.
+    bool lowercase_host{};
+    /// An IPv6 host becomes its RFC 5952 text.
+    bool canonical_ipv6{};
+    /// Only from a path that starts with '/'; on any other path it would change the meaning.
+    bool remove_dot_segments{};
+    /// An empty path after an authority becomes "/" when the scheme table says that the scheme takes it so.
+    bool empty_path_as_slash{};
+    /// An empty port goes with its ':'.
+    bool remove_empty_port{};
+    /// A port whose number is the default port of the scheme in the scheme table goes with its ':'.
+    bool remove_default_port{};
+};
+
 struct scheme_info {
     std::optional<std::uint16_t> default_port{};
     /// Whether an empty path means the same as "/" when there is an authority.

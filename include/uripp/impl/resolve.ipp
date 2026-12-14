@@ -20,14 +20,21 @@ auto resolve(const Base& base, const Ref& ref) -> result<uri> {
     const detail::uri_parts from_ref = detail::parts_of(ref);
     // The path the pieces of `parts` refer to when it is computed: it must outlive the assembly.
     std::string path;
+    // A path without dot segments is what removing them would give.
+    const auto without_dot_segments = [&path](std::string_view p) -> detail::piece_list {
+        if (!detail::has_dot_segments(p)) {
+            return {detail::piece{p}};
+        }
+        path = detail::remove_dot_segments(p);
+        return {detail::piece{std::string_view{path}}};
+    };
     detail::uri_parts parts;
     if (ref.has_scheme() || ref.has_authority()) {
         parts = from_ref;
         if (!ref.has_scheme()) {
             parts.scheme = from_base.scheme;
         }
-        path = detail::remove_dot_segments(ref.path());
-        parts.path = detail::piece_list{detail::piece{std::string_view{path}}};
+        parts.path = without_dot_segments(ref.path());
     } else {
         parts = from_base;
         if (ref.path().empty()) {
@@ -36,10 +43,12 @@ auto resolve(const Base& base, const Ref& ref) -> result<uri> {
                 parts.query = from_ref.query;
             }
         } else {
-            path = ref.path().starts_with('/')
-                ? detail::remove_dot_segments(ref.path())
-                : detail::remove_dot_segments(detail::merge_paths(base.has_authority(), base.path(), ref.path()));
-            parts.path = detail::piece_list{detail::piece{std::string_view{path}}};
+            if (ref.path().starts_with('/')) {
+                parts.path = without_dot_segments(ref.path());
+            } else {
+                path = detail::merge_paths(base.has_authority(), base.path(), ref.path());
+                parts.path = without_dot_segments(path);
+            }
             parts.query = from_ref.query;
         }
     }

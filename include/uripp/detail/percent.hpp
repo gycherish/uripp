@@ -97,11 +97,14 @@ constexpr auto decoded_equals(
 constexpr auto decoded_texts_equal(
     std::string_view a, std::string_view b, bool plus_as_space, bool ignore_case) noexcept -> bool;
 
-/// Appends validated text to `out`. A "%XX" that encodes an unreserved byte is written as that byte when
-/// `decode_unreserved`; any other "%XX" gets uppercase hexadecimal digits when `uppercase_hex`; every other byte is
-/// copied. Decoding unreserved bytes never yields a delimiter, so component boundaries do not move.
-auto append_percent_normalized(std::string& out, std::string_view text, bool decode_unreserved, bool uppercase_hex)
-    -> void;
+/// Calls visit(c, encoded) on each byte of `text` with its percent-encodings normalized, in order. A "%XX" that encodes
+/// an unreserved byte gives that byte when `decode_unreserved`; any other "%XX" gives its three bytes, with uppercase
+/// hexadecimal digits when `uppercase_hex`, and `encoded` true; every other byte, a '%' that starts no "%XX" included,
+/// gives itself. Decoding unreserved bytes never yields a delimiter, so component boundaries do not move. `visit` must
+/// not throw.
+template <class Visit>
+constexpr auto for_each_percent_normalized(
+    std::string_view text, bool decode_unreserved, bool uppercase_hex, const Visit& visit) noexcept -> void;
 
 /// How encode() writes one byte.
 enum class byte_encoding : std::uint8_t {

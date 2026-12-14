@@ -1,4 +1,5 @@
 #include "test_support.hpp"
+#include "uripp/normalize.hpp"
 #include "uripp/resolve.hpp"
 #include "uripp/types.hpp"
 #include "uripp/uri.hpp"
@@ -85,6 +86,57 @@ TEST(conformance, rfc_3986_resolution_examples_on_values) {
         const result<uri> r = uripp::resolve(base, tight(reference));
         ASSERT_TRUE(r.has_value()) << reference;
         EXPECT_EQ(r->text(), target) << reference;
+    }
+}
+
+/// Two URI references and whether they are equivalent under the syntax-based steps and under the scheme-based ones.
+struct equivalence_example {
+    std::string_view a;
+    std::string_view b;
+    bool syntax_based;
+    bool scheme_based;
+};
+
+// RFC 3986 sections 6.2.2 and 6.2.3, and the differences those sections keep.
+constexpr std::array<equivalence_example, 12> rfc_3986_equivalence_examples{{
+    {.a = "example://a/b/c/%7Bfoo%7D",
+        .b = "eXAMPLE://a/./b/../b/%63/%7bfoo%7d",
+        .syntax_based = true,
+        .scheme_based = true},
+    {.a = "HTTP://www.EXAMPLE.com/", .b = "http://www.example.com/", .syntax_based = true, .scheme_based = true},
+    {.a = "http://a/%3a", .b = "http://a/%3A", .syntax_based = true, .scheme_based = true},
+    {.a = "http://a/%7Esmith", .b = "http://a/~smith", .syntax_based = true, .scheme_based = true},
+    {.a = "http://a/a/b/c/./../../g", .b = "http://a/a/g", .syntax_based = true, .scheme_based = true},
+    {.a = "http://example.com", .b = "http://example.com/", .syntax_based = false, .scheme_based = true},
+    {.a = "http://example.com/", .b = "http://example.com:/", .syntax_based = false, .scheme_based = true},
+    {.a = "http://example.com:/", .b = "http://example.com:80/", .syntax_based = false, .scheme_based = true},
+    // The case of a path and the "%XX" of a reserved byte are significant; so is a trailing "/".
+    {.a = "http://a/A", .b = "http://a/a", .syntax_based = false, .scheme_based = false},
+    {.a = "http://a/%2F", .b = "http://a//", .syntax_based = false, .scheme_based = false},
+    {.a = "http://example.com/data", .b = "http://example.com/data/", .syntax_based = false, .scheme_based = false},
+    // 443 is the default port of https, not of http.
+    {.a = "http://example.com:443/", .b = "http://example.com/", .syntax_based = false, .scheme_based = false},
+}};
+
+TEST(conformance, rfc_3986_equivalence_examples) {
+    for (const auto& [a, b, syntax_based, scheme_based] : rfc_3986_equivalence_examples) {
+        EXPECT_EQ(uripp::normalized_equals(view_of(a), view_of(b), uripp::syntax_normalization), syntax_based)
+            << a << " " << b;
+        EXPECT_EQ(uripp::normalized_equals(tight(a), tight(b), uripp::scheme_normalization), scheme_based)
+            << a << " " << b;
+    }
+}
+
+TEST(conformance, rfc_3986_normalization_examples) {
+    const result<uri> syntax_based =
+        uripp::normalize(view_of("eXAMPLE://a/./b/../b/%63/%7bfoo%7d"), uripp::syntax_normalization);
+    ASSERT_TRUE(syntax_based.has_value());
+    EXPECT_EQ(syntax_based->text(), "example://a/b/c/%7Bfoo%7D");
+    for (const std::string_view text :
+        {"http://example.com", "http://example.com/", "http://example.com:/", "http://example.com:80/"}) {
+        const result<uri> scheme_based = uripp::normalize(view_of(text), uripp::scheme_normalization);
+        ASSERT_TRUE(scheme_based.has_value()) << text;
+        EXPECT_EQ(scheme_based->text(), "http://example.com/") << text;
     }
 }
 

@@ -7,6 +7,7 @@
 #include "uripp/charset.hpp"
 #include "uripp/error.hpp"
 #include "uripp/ip_address.hpp"
+#include "uripp/normalize.hpp"
 #include "uripp/origin_form_view.hpp"
 #include "uripp/params_ref.hpp"
 #include "uripp/params_view.hpp"

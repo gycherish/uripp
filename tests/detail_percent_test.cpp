@@ -361,45 +361,65 @@ TEST(detail_percent, encode_into_writes_what_encode_returns) {
     EXPECT_EQ(out, "xy");
 }
 
-TEST(detail_percent, append_percent_normalized_decodes_unreserved_and_uppercases_hex) {
-    using uripp::detail::append_percent_normalized;
-    std::string out = "x";
-    append_percent_normalized(out, "y%41%7e%2f%c3%a9", true, true);
-    EXPECT_EQ(out, "xyA~%2F%C3%A9");
-
-    out.clear();
-    append_percent_normalized(out, "%41%2f", true, false);
-    EXPECT_EQ(out, "A%2f");
-
-    out.clear();
-    append_percent_normalized(out, "%41%2f", false, true);
-    EXPECT_EQ(out, "%41%2F");
-
-    out.clear();
-    append_percent_normalized(out, "%41%2f", false, false);
-    EXPECT_EQ(out, "%41%2f");
+/// The bytes that for_each_percent_normalized gives, and after each one '1' when it belongs to a kept "%XX", else '0'.
+/// It gives no more bytes than `text` has, so twice that is room enough.
+auto percent_normalized(std::string_view text, bool decode_unreserved, bool uppercase_hex) -> std::string {
+    std::string out(2 * text.size(), '\0');
+    std::size_t length = 0;
+    uripp::detail::for_each_percent_normalized(
+        text, decode_unreserved, uppercase_hex, [&out, &length](char c, bool encoded) noexcept -> void {
+            out[length++] = c;
+            out[length++] = encoded ? '1' : '0';
+        });
+    out.resize(length);
+    return out;
 }
 
-TEST(detail_percent, append_percent_normalized_decodes_every_unreserved_byte_and_nothing_else) {
-    using uripp::detail::append_percent_normalized;
+/// The bytes alone.
+auto percent_normalized_bytes(std::string_view text, bool decode_unreserved, bool uppercase_hex) -> std::string {
+    std::string out(text.size(), '\0');
+    std::size_t length = 0;
+    uripp::detail::for_each_percent_normalized(text, decode_unreserved, uppercase_hex,
+        [&out, &length](char c, bool /*encoded*/) noexcept -> void { out[length++] = c; });
+    out.resize(length);
+    return out;
+}
+
+TEST(detail_percent, for_each_percent_normalized_decodes_unreserved_and_uppercases_hex) {
+    EXPECT_EQ(percent_normalized_bytes("y%41%7e%2f%c3%a9", true, true), "yA~%2F%C3%A9");
+    EXPECT_EQ(percent_normalized_bytes("%41%2f", true, false), "A%2f");
+    EXPECT_EQ(percent_normalized_bytes("%41%2f", false, true), "%41%2F");
+    EXPECT_EQ(percent_normalized_bytes("%41%2f", false, false), "%41%2f");
+}
+
+TEST(detail_percent, for_each_percent_normalized_marks_the_bytes_of_kept_percent_encodings) {
+    EXPECT_EQ(percent_normalized("a%41%2f", true, true), "a0A0%121F1");
+    EXPECT_EQ(percent_normalized("%41", false, false), "%14111");
+    EXPECT_EQ(percent_normalized("%zz%4", true, true), "%0z0z0%040");
+}
+
+TEST(detail_percent, for_each_percent_normalized_decodes_every_unreserved_byte_and_nothing_else) {
     for (const char c : all_bytes()) {
-        std::string out;
-        append_percent_normalized(out, percent_encoded(c, false), true, true);
-        EXPECT_EQ(out, uripp::unreserved_chars.contains(c) ? std::string(1, c) : percent_encoded(c, true));
+        EXPECT_EQ(percent_normalized_bytes(percent_encoded(c, false), true, true),
+            uripp::unreserved_chars.contains(c) ? std::string(1, c) : percent_encoded(c, true));
     }
 }
 
-TEST(detail_percent, append_percent_normalized_copies_other_bytes) {
-    using uripp::detail::append_percent_normalized;
-    std::string out;
-    append_percent_normalized(out, "a/b?c=d&e", true, true);
-    EXPECT_EQ(out, "a/b?c=d&e");
-    out.clear();
-    append_percent_normalized(out, "%zz%4", true, true);
-    EXPECT_EQ(out, "%zz%4");
-    out.clear();
-    append_percent_normalized(out, "", true, true);
-    EXPECT_EQ(out, "");
+TEST(detail_percent, for_each_percent_normalized_gives_other_bytes_as_they_are) {
+    EXPECT_EQ(percent_normalized_bytes("a/b?c=d&e", true, true), "a/b?c=d&e");
+    EXPECT_EQ(percent_normalized_bytes("%zz%4", true, true), "%zz%4");
+    EXPECT_EQ(percent_normalized_bytes("", true, true), "");
+}
+
+TEST(detail_percent, for_each_percent_normalized_runs_in_constant_evaluation) {
+    constexpr auto count = []() -> std::size_t {
+        std::size_t n = 0;
+        uripp::detail::for_each_percent_normalized(
+            "%7e%2f", true, true, [&n](char /*c*/, bool /*encoded*/) noexcept -> void { ++n; });
+        return n;
+    }();
+    static_assert(count == 4);
+    EXPECT_EQ(count, 4U);
 }
 
 } // namespace

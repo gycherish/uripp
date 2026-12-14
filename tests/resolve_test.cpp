@@ -122,12 +122,15 @@ TEST(resolve, allocates_the_result_and_at_most_two_paths) {
     };
     // The path of the base as it is.
     EXPECT_EQ(allocations("?y", "http://a" + long_path + "?y"), 1U);
+    // The path of the reference as it is, without dot segments.
+    EXPECT_EQ(allocations(long_path, "http://a" + long_path), 1U);
     // The dot segments removed from the path of the reference.
-    EXPECT_EQ(allocations(long_path, "http://a" + long_path), 2U);
+    EXPECT_EQ(allocations(long_path + "/./x", "http://a" + long_path + "/x"), 2U);
+    // The merged path, without dot segments.
+    const std::string merged = "http://a/a/long/enough/path/to/need/the/heap/of/any/x/y/z/and/more/segments/to/be/long";
+    EXPECT_EQ(allocations("x/y/z/and/more/segments/to/be/long", merged), 2U);
     // The merged path, and then its dot segments removed.
-    EXPECT_EQ(allocations("x/y/z/and/more/segments/to/be/long/enough",
-                  "http://a/a/long/enough/path/to/need/the/heap/of/any/x/y/z/and/more/segments/to/be/long/enough"),
-        3U);
+    EXPECT_EQ(allocations("x/y/z/and/more/segments/to/be/long/enough/..", merged + "/"), 3U);
 }
 
 /// References over the tokens that matter to resolution: dot segments, empty and encoded ones, with or without a

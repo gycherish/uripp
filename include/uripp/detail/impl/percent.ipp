@@ -118,31 +118,23 @@ constexpr auto decoded_texts_equal(
     return i == a.size() && j == b.size();
 }
 
-inline auto append_percent_normalized(
-    std::string& out, std::string_view text, bool decode_unreserved, bool uppercase_hex) -> void {
+template <class Visit>
+constexpr auto for_each_percent_normalized(
+    std::string_view text, bool decode_unreserved, bool uppercase_hex, const Visit& visit) noexcept -> void {
     std::size_t pos = 0;
     while (pos < text.size()) {
-        const std::size_t percent = text.find('%', pos);
-        const std::size_t run_end = percent == std::string_view::npos ? text.size() : percent;
-        out.append(text.data() + pos, run_end - pos);
-        pos = run_end;
-        if (pos == text.size()) {
-            break;
-        }
-        if (!is_percent_encoding(text, pos)) {
-            out.push_back('%');
+        if (text[pos] != '%' || !is_percent_encoding(text, pos)) {
+            visit(text[pos], false);
             ++pos;
             continue;
         }
         const char decoded = percent_value(text, pos);
         if (decode_unreserved && unreserved_chars.contains(decoded)) {
-            out.push_back(decoded);
-        } else if (uppercase_hex) {
-            out.push_back('%');
-            out.push_back(ascii_to_upper(text[pos + 1]));
-            out.push_back(ascii_to_upper(text[pos + 2]));
+            visit(decoded, false);
         } else {
-            out.append(text.data() + pos, 3);
+            visit('%', true);
+            visit(uppercase_hex ? ascii_to_upper(text[pos + 1]) : text[pos + 1], true);
+            visit(uppercase_hex ? ascii_to_upper(text[pos + 2]) : text[pos + 2], true);
         }
         pos += 3;
     }

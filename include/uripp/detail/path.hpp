@@ -54,6 +54,14 @@ auto merge_paths(bool base_has_authority, std::string_view base_path, std::strin
 /// allocates once.
 auto remove_dot_segments(std::string_view path) -> std::string;
 
+/// Writes remove_dot_segments(path) to `out`, which has room for path.size() bytes, and gives its length. `out` may be
+/// path.data(): no byte is written over before it is read.
+constexpr auto remove_dot_segments_to(std::string_view path, char* out) noexcept -> std::size_t;
+
+/// Whether a segment of `path`, split at each '/', is "." or "..". Without one, remove_dot_segments gives the path
+/// back unchanged; with one in a path that starts with '/', it gives a different path.
+constexpr auto has_dot_segments(std::string_view path) noexcept -> bool;
+
 } // namespace uripp::detail
 
 #include "uripp/detail/impl/path.ipp"

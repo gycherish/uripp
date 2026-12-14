@@ -65,11 +65,18 @@ inline auto merge_paths(bool base_has_authority, std::string_view base_path, std
 
 inline auto remove_dot_segments(std::string_view path) -> std::string {
     std::string out;
-    out.reserve(path.size());
+    out.resize_and_overwrite(path.size(),
+        [path](char* buffer, std::size_t) noexcept -> std::size_t { return remove_dot_segments_to(path, buffer); });
+    return out;
+}
+
+constexpr auto remove_dot_segments_to(std::string_view path, char* out) noexcept -> std::size_t {
+    // Never more than the bytes read so far, so copying forward is safe when `out` is where the path starts.
+    std::size_t length = 0;
     // With the '/' before it, if any.
-    const auto remove_last_segment = [&out]() -> void {
-        const std::size_t slash = out.rfind('/');
-        out.resize(slash == std::string::npos ? 0 : slash);
+    const auto remove_last_segment = [out, &length]() noexcept -> void {
+        const std::size_t slash = std::string_view{out, length}.rfind('/');
+        length = slash == std::string_view::npos ? 0 : slash;
     };
     std::size_t i = 0;
     while (i < path.size()) {
@@ -80,14 +87,14 @@ inline auto remove_dot_segments(std::string_view path) -> std::string {
             // "./" goes; "/./" becomes the "/" it ends with.
             i += 2;
         } else if (in == "/.") {
-            out.push_back('/');
+            out[length++] = '/';
             break;
         } else if (in.starts_with("/../")) {
             remove_last_segment();
             i += 3;
         } else if (in == "/..") {
             remove_last_segment();
-            out.push_back('/');
+            out[length++] = '/';
             break;
         } else if (in == "." || in == "..") {
             break;
@@ -95,11 +102,26 @@ inline auto remove_dot_segments(std::string_view path) -> std::string {
             // The first segment, with the '/' before it if any.
             const std::size_t slash = path.find('/', in[0] == '/' ? i + 1 : i);
             const std::size_t segment_end = slash == std::string_view::npos ? path.size() : slash;
-            out.append(path.data() + i, segment_end - i);
-            i = segment_end;
+            for (; i < segment_end; ++i) {
+                out[length++] = path[i];
+            }
         }
     }
-    return out;
+    return length;
+}
+
+constexpr auto has_dot_segments(std::string_view path) noexcept -> bool {
+    std::size_t begin = 0;
+    while (begin <= path.size()) {
+        const std::size_t slash = path.find('/', begin);
+        const std::size_t end = slash == std::string_view::npos ? path.size() : slash;
+        const std::string_view segment = path.substr(begin, end - begin);
+        if (segment == "." || segment == "..") {
+            return true;
+        }
+        begin = end + 1;
+    }
+    return false;
 }
 
 } // namespace uripp::detail

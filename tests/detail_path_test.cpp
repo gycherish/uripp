@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -215,6 +216,21 @@ TEST(detail_path, remove_dot_segments_matches_rfc_3986_on_every_short_path) {
     }
 }
 
+TEST(detail_path, remove_dot_segments_to_writes_over_the_path_it_reads) {
+    for (const std::string& path : uripp_test::all_texts("./a", 9)) {
+        std::string buffer = path;
+        buffer.resize(uripp::detail::remove_dot_segments_to(buffer, buffer.data()));
+        ASSERT_EQ(buffer, reference_remove_dot_segments(path)) << path;
+    }
+    constexpr auto removes_to = [](std::string_view path, std::string_view expected) -> bool {
+        std::array<char, 16> buffer{};
+        const std::size_t length = uripp::detail::remove_dot_segments_to(path, buffer.data());
+        return std::string_view{buffer.data(), length} == expected;
+    };
+    static_assert(removes_to("/a/./b/../c", "/a/c"));
+    static_assert(removes_to("../a/..", "/"));
+}
+
 TEST(detail_path, remove_dot_segments_takes_linear_time_on_many_dot_segments) {
     std::string path;
     for (int i = 0; i < 200'000; ++i) {
@@ -229,6 +245,29 @@ TEST(detail_path, remove_dot_segments_takes_linear_time_on_many_dot_segments) {
         deep += "/..";
     }
     EXPECT_EQ(uripp::detail::remove_dot_segments(deep), "/");
+}
+
+TEST(detail_path, has_dot_segments_finds_segments_that_are_dots) {
+    using uripp::detail::has_dot_segments;
+    for (const std::string_view path :
+        {".", "..", "/.", "/..", "./a", "../a", "a/.", "a/..", "/a/./b", "//../b", "a/./"}) {
+        EXPECT_TRUE(has_dot_segments(path)) << path;
+    }
+    for (const std::string_view path : {"", "/", "//", "a", "/a", ".a", "a.", "...", "/.../b", "/%2E/b", "/a./.b"}) {
+        EXPECT_FALSE(has_dot_segments(path)) << path;
+    }
+    static_assert(has_dot_segments("/a/../b"));
+    static_assert(!has_dot_segments("/a/b"));
+}
+
+TEST(detail_path, without_dot_segments_remove_dot_segments_changes_nothing) {
+    for (const std::string& path : uripp_test::all_texts("./a", 9)) {
+        if (!uripp::detail::has_dot_segments(path)) {
+            ASSERT_EQ(uripp::detail::remove_dot_segments(path), path) << path;
+        } else if (path.starts_with('/')) {
+            ASSERT_NE(uripp::detail::remove_dot_segments(path), path) << path;
+        }
+    }
 }
 
 } // namespace
