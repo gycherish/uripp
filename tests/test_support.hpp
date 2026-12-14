@@ -1,5 +1,6 @@
 #pragma once
 
+#include "invariants.hpp"
 #include "uripp/charset.hpp"
 #include "uripp/detail/access.hpp"
 #include "uripp/detail/offset_table.hpp"
@@ -72,11 +73,7 @@ inline auto PrintTo(const ipv6_address& address, std::ostream* os) -> void { // 
 
 /// The steps as nine digits, the first step first.
 inline auto PrintTo(const normalize_steps& steps, std::ostream* os) -> void { // NOLINT(readability-identifier-naming)
-    for (const bool step : {steps.lowercase_scheme, steps.decode_unreserved, steps.uppercase_percent_encoding,
-             steps.lowercase_host, steps.canonical_ipv6, steps.remove_dot_segments, steps.empty_path_as_slash,
-             steps.remove_empty_port, steps.remove_default_port}) {
-        *os << (step ? '1' : '0');
-    }
+    *os << uripp_test::steps_digits(steps);
 }
 
 } // namespace uripp
@@ -90,22 +87,6 @@ inline auto PrintTo(const text_range& r, std::ostream* os) -> void { // NOLINT(r
 } // namespace uripp::detail
 
 namespace uripp_test {
-
-/// The error of a result, or nothing when it holds a value, so that one EXPECT_EQ checks both and prints either.
-template <class T> auto error_of(const uripp::result<T>& r) -> std::optional<uripp::error> {
-    if (r) {
-        return std::nullopt;
-    }
-    return r.error();
-}
-
-inline auto all_bytes() -> std::string {
-    std::string bytes(256, '\0');
-    for (std::size_t i = 0; i < bytes.size(); ++i) {
-        bytes[i] = static_cast<char>(i);
-    }
-    return bytes;
-}
 
 inline auto members(const uripp::charset& set) -> std::string {
     std::string result;
@@ -127,12 +108,6 @@ inline auto sorted_set(std::string_view chars) -> std::string {
     return result;
 }
 
-inline constexpr std::string_view alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-inline constexpr std::string_view digit = "0123456789";
-inline constexpr std::string_view sub_delims = "!$&'()*+,;=";
-
-inline auto unreserved() -> std::string { return std::string{alpha} + std::string{digit} + "-._~"; }
-
 /// The bytes that no component allows. '%' is not among them: it starts a percent-encoding.
 inline auto never_allowed() -> std::string {
     std::string bytes = "\"<>\\^`{|}";
@@ -143,21 +118,6 @@ inline auto never_allowed() -> std::string {
         bytes.push_back(static_cast<char>(b));
     }
     return bytes;
-}
-
-inline auto forbidden_in_decoded_host() -> std::string {
-    std::string bytes = "/\\?#@:[]%";
-    for (int b = 0; b <= 0x20; ++b) {
-        bytes.push_back(static_cast<char>(b));
-    }
-    bytes.push_back('\x7F');
-    return bytes;
-}
-
-inline auto percent_encoded(char c, bool upper) -> std::string {
-    const std::string_view digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
-    const auto b = static_cast<unsigned char>(c);
-    return std::string{'%', digits[b / 16], digits[b % 16]};
 }
 
 inline auto from_groups(const std::array<std::uint16_t, 8>& groups) -> uripp::ipv6_address {
@@ -220,17 +180,12 @@ inline auto path_and_query_texts() -> std::vector<std::string> {
 /// The bytes of a caller's buffer, to compare them as text.
 constexpr auto text_of(std::span<const char> buffer) -> std::string_view { return {buffer.data(), buffer.size()}; }
 
-/// The elements of `range` from the last to the first, by --it from end(). It takes size() steps, which the views count
-/// forwards, and must then be at begin(), so a wrong step fails rather than loops.
+/// The elements of `range` from the last to the first, as walk_backward gives them; a failure when the walk does not
+/// end at begin().
 template <class Range> auto walked_backward(const Range& range) -> std::vector<std::ranges::range_value_t<Range>> {
-    std::vector<std::ranges::range_value_t<Range>> elements;
-    auto it = range.end();
-    for (auto steps = std::ranges::distance(range); steps > 0; --steps) {
-        --it;
-        elements.push_back(*it);
-    }
-    EXPECT_TRUE(it == range.begin());
-    return elements;
+    auto elements = walk_backward(range);
+    EXPECT_TRUE(elements.has_value());
+    return elements.value_or(std::vector<std::ranges::range_value_t<Range>>{});
 }
 
 /// Whether `T` has the member that `use` names in its return type, as `[](const auto& v) -> decltype(v.scheme()) {}`:
@@ -305,12 +260,6 @@ using port_result = uripp::result<std::optional<std::uint16_t>>;
 
 inline auto port_value(std::uint16_t value) -> port_result { return std::optional<std::uint16_t>{value}; }
 
-/// Whether the offset table of a URI value is the one its text parses to: the invariant of a value.
-inline auto consistent(const uripp::uri& value) -> bool {
-    const auto parsed = uripp::detail::parse_offsets(value.text());
-    return parsed.has_value() && *parsed == uripp::detail::access::offsets_of(value);
-}
-
 /// The value of `text` as uri::parse gives it, whose capacity is about its length.
 inline auto tight(std::string_view text) -> uripp::uri {
     auto parsed = uripp::uri::parse(text);
@@ -371,15 +320,6 @@ inline auto erased(std::string text, std::size_t count) -> outcome {
 
 inline auto rejected(std::string text, uripp::error e) -> outcome {
     return outcome{.text = std::move(text), .failed = e};
-}
-
-/// The position of `it` in `range`; the size of the range when `it` is not in it, rather than a walk past its end.
-template <class Range, class Iterator> auto index_of(const Range& range, const Iterator& it) -> std::size_t {
-    std::size_t i = 0;
-    for (auto x = range.begin(); x != it && x != range.end(); ++x) {
-        ++i;
-    }
-    return i;
 }
 
 template <class Range> auto nth(const Range& range, std::size_t i) -> std::ranges::iterator_t<const Range> {
@@ -465,278 +405,6 @@ auto edited(std::string_view text, const ProxyOf& proxy_of, const Edit& edit) ->
         });
 }
 
-/// The five components of RFC 3986 section 5.2.1 as their original text; only the path always exists.
-struct rfc_components {
-    std::optional<std::string> scheme;
-    std::optional<std::string> authority;
-    std::string path;
-    std::optional<std::string> query;
-    std::optional<std::string> fragment;
-};
-
-inline auto rfc_components_of(std::string_view text) -> rfc_components {
-    const uripp::uri_view u = view_of(text);
-    const auto part = [](bool exists, std::string_view original) -> std::optional<std::string> {
-        return exists ? std::optional<std::string>{original} : std::nullopt;
-    };
-    return {.scheme = part(u.has_scheme(), u.scheme()),
-        .authority = part(u.has_authority(), u.authority()),
-        .path = std::string{u.path()},
-        .query = part(u.has_query(), u.query()),
-        .fragment = part(u.has_fragment(), u.fragment())};
-}
-
-/// RFC 3986 section 5.2.4, step by step on an input and an output buffer as the RFC states it, without the library.
-inline auto rfc_remove_dot_segments(std::string input) -> std::string {
-    std::string output;
-    const auto remove_last_segment = [&output]() -> void {
-        const std::size_t slash = output.rfind('/');
-        output.erase(slash == std::string::npos ? 0 : slash);
-    };
-    while (!input.empty()) {
-        if (input.starts_with("../")) {
-            input.erase(0, 3);
-        } else if (input.starts_with("./")) {
-            input.erase(0, 2);
-        } else if (input.starts_with("/./")) {
-            input.replace(0, 3, "/");
-        } else if (input == "/.") {
-            input = "/";
-        } else if (input.starts_with("/../")) {
-            input.replace(0, 4, "/");
-            remove_last_segment();
-        } else if (input == "/..") {
-            input = "/";
-            remove_last_segment();
-        } else if (input == "." || input == "..") {
-            input.clear();
-        } else {
-            const std::size_t end = input.find('/', 1);
-            const std::size_t length = end == std::string::npos ? input.size() : end;
-            output += input.substr(0, length);
-            input.erase(0, length);
-        }
-    }
-    return output;
-}
-
-/// RFC 3986 section 5.2.3.
-inline auto rfc_merge(const rfc_components& base, const std::string& ref_path) -> std::string {
-    if (base.authority && base.path.empty()) {
-        return "/" + ref_path;
-    }
-    const std::size_t slash = base.path.rfind('/');
-    return slash == std::string::npos ? ref_path : base.path.substr(0, slash + 1) + ref_path;
-}
-
-/// The prefix that the legality rules of the library put before `path`, written from the rules themselves.
-inline auto rfc_legality_prefix(bool has_scheme, bool has_authority, std::string_view path) -> std::string_view {
-    const std::string_view first_segment = path.substr(0, path.find('/'));
-    if (has_authority && !path.empty() && !path.starts_with('/')) {
-        return "/";
-    }
-    if (!has_authority && path.starts_with("//")) {
-        return "/.";
-    }
-    if (!has_scheme && !has_authority && !path.starts_with('/') && first_segment.contains(':')) {
-        return "./";
-    }
-    return "";
-}
-
-/// `ref` resolved against `base`, which must have a scheme, line by line as the pseudocode of RFC 3986 sections 5.2.2
-/// and 5.3 states it; then the path gets the prefix that the legality rules of the library require.
-inline auto resolve_by_rfc(std::string_view base, std::string_view ref) -> std::string {
-    const rfc_components b = rfc_components_of(base);
-    const rfc_components r = rfc_components_of(ref);
-    rfc_components t;
-    if (r.scheme) {
-        t.scheme = r.scheme;
-        t.authority = r.authority;
-        t.path = rfc_remove_dot_segments(r.path);
-        t.query = r.query;
-    } else {
-        if (r.authority) {
-            t.authority = r.authority;
-            t.path = rfc_remove_dot_segments(r.path);
-            t.query = r.query;
-        } else {
-            if (r.path.empty()) {
-                t.path = b.path;
-                t.query = r.query ? r.query : b.query;
-            } else {
-                if (r.path.starts_with('/')) {
-                    t.path = rfc_remove_dot_segments(r.path);
-                } else {
-                    t.path = rfc_merge(b, r.path);
-                    t.path = rfc_remove_dot_segments(t.path);
-                }
-                t.query = r.query;
-            }
-            t.authority = b.authority;
-        }
-        t.scheme = b.scheme;
-    }
-    t.fragment = r.fragment;
-
-    std::string result;
-    if (t.scheme) {
-        result += *t.scheme + ":";
-    }
-    if (t.authority) {
-        result += "//" + *t.authority;
-    }
-    result += rfc_legality_prefix(t.scheme.has_value(), t.authority.has_value(), t.path);
-    result += t.path;
-    if (t.query) {
-        result += "?" + *t.query;
-    }
-    if (t.fragment) {
-        result += "#" + *t.fragment;
-    }
-    return result;
-}
-
-/// Whether `text` has a "%XX" at `i`, written from RFC 3986 section 2.1.
-inline auto rfc_percent_at(std::string_view text, std::size_t i) -> bool {
-    const auto hex = [](char c) -> bool { return std::string_view{"0123456789ABCDEFabcdef"}.contains(c); };
-    return text[i] == '%' && i + 2 < text.size() && hex(text[i + 1]) && hex(text[i + 2]);
-}
-
-/// RFC 3986 section 6.2.2.2: each "%XX" of an unreserved byte decoded.
-inline auto rfc_decode_unreserved(std::string_view text) -> std::string {
-    std::string out;
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        if (rfc_percent_at(text, i)) {
-            const auto c = static_cast<char>(std::stoi(std::string{text.substr(i + 1, 2)}, nullptr, 16));
-            if (unreserved().contains(c)) {
-                out.push_back(c);
-                i += 2;
-                continue;
-            }
-        }
-        out.push_back(text[i]);
-    }
-    return out;
-}
-
-/// RFC 3986 section 6.2.2.1: the hexadecimal digits of each "%XX" in uppercase; or, with `lowercase_others`, every
-/// other letter in lowercase instead.
-inline auto rfc_change_case(std::string_view text, bool lowercase_others) -> std::string {
-    const auto upper = [](char c) -> char { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; };
-    const auto lower = [](char c) -> char { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
-    std::string out;
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        if (rfc_percent_at(text, i)) {
-            out.push_back('%');
-            out.push_back(lowercase_others ? text[i + 1] : upper(text[i + 1]));
-            out.push_back(lowercase_others ? text[i + 2] : upper(text[i + 2]));
-            i += 2;
-        } else {
-            out.push_back(lowercase_others ? lower(text[i]) : text[i]);
-        }
-    }
-    return out;
-}
-
-/// `text` normalized step by step in the order of RFC 3986 sections 6.2.2 and 6.2.3 as the library states its steps,
-/// without the normalization code of the library: the components come from view_of, the default ports and the empty
-/// paths from the built-in scheme table, and the path gets the prefix of the legality rules.
-inline auto normalize_by_rfc(std::string_view text, const uripp::normalize_steps& steps) -> std::string {
-    const uripp::uri_view u = view_of(text);
-    const auto part = [](bool exists, std::string_view original) -> std::optional<std::string> {
-        return exists ? std::optional<std::string>{original} : std::nullopt;
-    };
-    std::optional<std::string> scheme = part(u.has_scheme(), u.scheme());
-    std::optional<std::string> user = part(u.has_userinfo(), u.user());
-    std::optional<std::string> password = part(u.has_password(), u.password());
-    std::string host{u.host()};
-    std::optional<std::string> port = part(u.has_port(), u.port());
-    std::string path{u.path()};
-    std::optional<std::string> query = part(u.has_query(), u.query());
-    std::optional<std::string> fragment = part(u.has_fragment(), u.fragment());
-
-    if (steps.lowercase_scheme && scheme) {
-        *scheme = rfc_change_case(*scheme, true);
-    }
-    const auto each_encoded = [&](const auto& change) -> void {
-        for (std::optional<std::string>* c : {&user, &password, &query, &fragment}) {
-            if (*c) {
-                **c = change(**c);
-            }
-        }
-        host = change(host);
-        path = change(path);
-    };
-    if (steps.decode_unreserved) {
-        each_encoded([](const std::string& s) -> std::string { return rfc_decode_unreserved(s); });
-    }
-    if (steps.uppercase_percent_encoding) {
-        each_encoded([](const std::string& s) -> std::string { return rfc_change_case(s, false); });
-    }
-    if (steps.lowercase_host) {
-        host = rfc_change_case(host, true);
-    }
-    if (steps.canonical_ipv6 && u.host_kind() == uripp::host_kind::ipv6) {
-        host = "[" + u.host_ipv6().value_or(uripp::ipv6_address{}).to_string() + "]";
-    }
-    if (steps.remove_dot_segments && path.starts_with('/')) {
-        path = rfc_remove_dot_segments(path);
-    }
-    const std::optional<uripp::scheme_info> entry = scheme ? uripp::builtin_scheme(*scheme) : std::nullopt;
-    if (steps.empty_path_as_slash && u.has_authority() && path.empty() && entry && entry->empty_path_as_slash) {
-        path = "/";
-    }
-    if (steps.remove_empty_port && port && port->empty()) {
-        port.reset();
-    }
-    if (steps.remove_default_port && port && !port->empty() && entry && entry->default_port) {
-        const std::size_t first = port->find_first_not_of('0');
-        const std::string digits = first == std::string::npos ? "0" : port->substr(first);
-        if (digits == std::to_string(*entry->default_port)) {
-            port.reset();
-        }
-    }
-
-    std::string result;
-    if (scheme) {
-        result += *scheme + ":";
-    }
-    if (u.has_authority()) {
-        result += "//";
-        if (user) {
-            result += *user + (password ? ":" + *password : "") + "@";
-        }
-        result += host;
-        if (port) {
-            result += ":" + *port;
-        }
-    }
-    result += rfc_legality_prefix(scheme.has_value(), u.has_authority(), path);
-    result += path;
-    if (query) {
-        result += "?" + *query;
-    }
-    if (fragment) {
-        result += "#" + *fragment;
-    }
-    return result;
-}
-
-/// The steps whose bits are set in `bits`, the first step in the lowest bit; 512 values cover every combination.
-inline auto steps_of(unsigned bits) -> uripp::normalize_steps {
-    const auto bit = [bits](unsigned i) -> bool { return ((bits >> i) & 1U) != 0; };
-    return uripp::normalize_steps{.lowercase_scheme = bit(0),
-        .decode_unreserved = bit(1),
-        .uppercase_percent_encoding = bit(2),
-        .lowercase_host = bit(3),
-        .canonical_ipv6 = bit(4),
-        .remove_dot_segments = bit(5),
-        .empty_path_as_slash = bit(6),
-        .remove_empty_port = bit(7),
-        .remove_default_port = bit(8)};
-}
-
 /// The steps to try on the input of index `i`: all of them, each alone, the syntax-based ones, and 8 of the 512
 /// combinations, so that every 64 inputs go round all of them.
 inline auto steps_for(std::size_t i) -> std::vector<uripp::normalize_steps> {
@@ -759,7 +427,7 @@ inline auto normalization_texts() -> std::vector<std::string> {
         "//h:99999", "//u%7eS:P%2a@Ex%41mple.COM:", "//%31.2.3.4", "//[2001:DB8:0:0::1]", "//[::FFFF:C000:280]:80",
         "//[v1.AbC]", "//1.2.3.4:0", "//%7E%2f%41b", "//h:000000000000000000443"};
     const std::array<std::string_view, 13> paths{"", "/", "/a/./b/../c", "/%2E%2E/a", "/.//c", "/a/..//b", "a/../b",
-        "%2e/a", "/A%2fB%7e", "/a/.", "./a:b", "/..", "//x"};
+        "%2e/a", "/A%2fB%7e%c3%A9", "/a/.", "./a:b", "/..", "//x"};
     const std::array<std::string_view, 3> rests{"", "?Q=%7e%2f#F%41%2a", "?a/./b"};
     std::vector<std::string> texts;
     for (const std::string_view scheme : schemes) {
@@ -776,6 +444,41 @@ inline auto normalization_texts() -> std::vector<std::string> {
         }
     }
     return texts;
+}
+
+/// `count` fuzz inputs of edits as edit_mismatch reads them, of the parameters when `params` and of the segments
+/// otherwise: a starting text, and edits with keys and values drawn from tokens that make valid and invalid segments,
+/// keys and values.
+inline auto edit_inputs(bool params, std::size_t count) -> std::vector<std::string> {
+    const std::array<std::string_view, 13> starts{"", "http://h", "http://h/", "http://h/a/b?x=1&y=2;z#f", "a/b",
+        "/a//b", "./a:b", "s:/.//a", "//h?a&&b=", "?=1", "?&a", "a:b/c?k=v+w%20&K", "?a;b=1;a"};
+    const std::array<std::string_view, 17> tokens{
+        "", "a", "b", "k", "K", ".", "..", "a:b", "a b", "%41", "%", "/", "x=1", "&", ";", "+", "%2B"};
+    std::mt19937 random{params ? 2U : 1U};
+    const auto byte = [&random]() -> char { return static_cast<char>(random() % 256); };
+    const auto token = [&random, &tokens]() -> std::string_view { return tokens[random() % tokens.size()]; };
+    std::vector<std::string> inputs;
+    for (std::size_t n = 0; n < count; ++n) {
+        std::string input{static_cast<char>(n % 8)};
+        input += sized(starts[random() % starts.size()]);
+        for (std::size_t edit = 0; edit < 4; ++edit) {
+            input += static_cast<char>((static_cast<unsigned char>(byte()) & 0xFEU) | (params ? 1U : 0U));
+            input += byte();
+            input += byte();
+            const unsigned size = random() % 4;
+            input += static_cast<char>(size);
+            for (unsigned element = 0; element < size; ++element) {
+                const char flags = byte();
+                input += flags;
+                input += sized(token());
+                if ((static_cast<unsigned char>(flags) & 1U) != 0) {
+                    input += sized(token());
+                }
+            }
+        }
+        inputs.push_back(std::move(input));
+    }
+    return inputs;
 }
 
 } // namespace uripp_test
