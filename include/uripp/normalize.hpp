@@ -160,7 +160,7 @@ public:
     template <class A, class B>
     requires std::derived_from<A, uri_base> && std::derived_from<B, uri_base>
     [[nodiscard]] auto operator()(const A& a, const B& b) const -> bool {
-        return detail::compare_normalized(a, b, Steps, m_table ? &*m_table : nullptr) < 0;
+        return std::is_lt(detail::compare_normalized(a, b, Steps, m_table ? &*m_table : nullptr));
     }
 
 private:

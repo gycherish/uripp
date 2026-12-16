@@ -1528,8 +1528,8 @@ inline auto expected_param_edit(std::vector<param_entry> entries, bool had_query
         break;
     case 10: {
         const std::vector<std::size_t> found = matches(e.group.empty() ? "" : e.group.front().first);
-        for (auto n = found.rbegin(); n != found.rend(); ++n) {
-            erase(*n, *n + 1);
+        for (const std::size_t n : found | std::views::reverse) {
+            erase(n, n + 1);
         }
         x.count = found.size();
         unchanged = found.empty();

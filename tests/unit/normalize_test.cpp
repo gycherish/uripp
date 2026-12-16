@@ -286,7 +286,7 @@ TEST(normalize, the_order_is_that_of_the_normalized_texts) {
             for (std::size_t j = 0; j < sample.size(); ++j) {
                 const std::weak_ordering order = uripp::normalized_compare(sample[i], sample[j], steps);
                 ASSERT_EQ(order, normal[i] <=> normal[j]) << sample[i].text() << " " << sample[j].text();
-                ASSERT_EQ(uripp::normalized_equals(sample[i], sample[j], steps), order == 0)
+                ASSERT_EQ(uripp::normalized_equals(sample[i], sample[j], steps), std::is_eq(order))
                     << sample[i].text() << " " << sample[j].text();
             }
         }
@@ -295,7 +295,7 @@ TEST(normalize, the_order_is_that_of_the_normalized_texts) {
     const uripp::normalized_equal_to<scheme_normalization> equal_to;
     for (const uri_view& a : sample) {
         for (const uri_view& b : sample) {
-            ASSERT_EQ(less(a, b), uripp::normalized_compare(a, b, scheme_normalization) < 0)
+            ASSERT_EQ(less(a, b), std::is_lt(uripp::normalized_compare(a, b, scheme_normalization)))
                 << a.text() << " " << b.text();
             ASSERT_EQ(equal_to(a, b), uripp::normalized_equals(a, b, scheme_normalization))
                 << a.text() << " " << b.text();
