@@ -1,5 +1,7 @@
 #pragma once
 
+#include "uripp/detail/ascii.hpp"
+
 #include <cstddef>
 #include <string>
 #include <string_view>

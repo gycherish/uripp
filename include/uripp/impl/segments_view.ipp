@@ -52,7 +52,7 @@ constexpr auto segments_view::iterator::end_of_segment(std::string_view path, st
     if (begin > path.size()) {
         return begin;
     }
-    const std::size_t slash = path.find('/', begin);
+    const std::size_t slash = detail::find_char(path, '/', begin);
     return slash == std::string_view::npos ? path.size() : slash;
 }
 

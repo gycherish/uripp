@@ -2,6 +2,7 @@
 
 #include "uripp/detail/access.hpp"
 #include "uripp/detail/arrow_proxy.hpp"
+#include "uripp/detail/ascii.hpp"
 #include "uripp/detail/percent.hpp"
 
 #include <cstddef>

@@ -204,7 +204,7 @@ constexpr auto validate_component(component c, std::string_view value) noexcept 
         if (n == 0 || value[0] != '[') {
             return validate(value, host_name_chars);
         }
-        const std::size_t close = value.find(']');
+        const std::size_t close = find_char(value, ']');
         const result<host_kind> kind = check_ip_literal(value, 0, close);
         if (!kind) {
             return std::unexpected{kind.error()};

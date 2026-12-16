@@ -2,6 +2,7 @@
 
 #include "uripp/charset.hpp"
 #include "uripp/detail/access.hpp"
+#include "uripp/detail/ascii.hpp"
 #include "uripp/detail/authority.hpp"
 #include "uripp/detail/offset_table.hpp"
 #include "uripp/detail/part_tables.hpp"

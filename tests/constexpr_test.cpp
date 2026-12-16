@@ -215,6 +215,10 @@ constexpr auto check_ascii_and_hex() -> bool {
     CHECK(hex_value('0') == 0 && hex_value('9') == 9 && hex_value('a') == 10 && hex_value('F') == 15);
     CHECK(hex_value('g') == -1 && hex_value('/') == -1 && hex_value('\xFF') == -1);
     CHECK(hex_upper(0) == '0' && hex_upper(10) == 'A' && hex_upper(15) == 'F');
+    CHECK(find_char("a/b/", '/') == 1 && find_char("a/b/", '/', 2) == 3);
+    CHECK(find_char("a/b/", '/', 4) == std::string_view::npos && find_char("a/b/", '/', 9) == std::string_view::npos);
+    constexpr std::string_view text = "http://h/a/b";
+    CHECK(find_char(text.substr(8), '/', 1) == 2);
     return true;
 }
 

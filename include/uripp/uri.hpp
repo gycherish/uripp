@@ -2,6 +2,7 @@
 
 #include "uripp/charset.hpp"
 #include "uripp/detail/access.hpp"
+#include "uripp/detail/ascii.hpp"
 #include "uripp/detail/assemble.hpp"
 #include "uripp/detail/authority.hpp"
 #include "uripp/detail/ip_format.hpp"

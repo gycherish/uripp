@@ -184,7 +184,7 @@ auto uri::set_validated(detail::component c, std::string_view value, const Edit&
 template <class MakePiece>
 auto uri::set_userinfo_part(detail::uri_parts& parts, std::string_view userinfo, const MakePiece& make) noexcept
     -> void {
-    const std::size_t colon = userinfo.find(':');
+    const std::size_t colon = detail::find_char(userinfo, ':');
     set_user_part(parts, make(userinfo.substr(0, colon)));
     parts.password =
         colon == std::string_view::npos ? std::nullopt : std::optional<detail::piece>{make(userinfo.substr(colon + 1))};

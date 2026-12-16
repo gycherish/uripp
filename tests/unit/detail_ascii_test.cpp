@@ -3,9 +3,20 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <string>
+#include <string_view>
+
 namespace {
 
 using uripp_test::all_bytes;
+
+// Finds the character in a constexpr constructor, as the segment iterators do.
+struct slash_at {
+    std::size_t index;
+
+    constexpr slash_at(std::string_view text, std::size_t pos) : index{uripp::detail::find_char(text, '/', pos)} {}
+};
 
 TEST(detail_ascii, case_conversion_changes_only_ascii_letters) {
     for (const char c : all_bytes()) {
@@ -26,6 +37,25 @@ TEST(detail_ascii, ascii_iequals_ignores_only_ascii_letter_case) {
     EXPECT_FALSE(ascii_iequals("@", "`"));
     EXPECT_FALSE(ascii_iequals("[", "{"));
     EXPECT_FALSE(ascii_iequals("\xC0", "\xE0"));
+}
+
+TEST(detail_ascii, find_char_matches_string_view_find) {
+    // Not a constant, so the compiler does not fold the find of std::string_view.
+    const std::string text = "/a//b/";
+    for (const char c : {'/', 'a', 'b', 'x'}) {
+        for (std::size_t pos = 0; pos <= text.size() + 1; ++pos) {
+            EXPECT_EQ(uripp::detail::find_char(text, c, pos), std::string_view{text}.find(c, pos)) << c << ' ' << pos;
+        }
+    }
+    EXPECT_EQ(uripp::detail::find_char("", '/'), std::string_view::npos);
+    EXPECT_EQ(uripp::detail::find_char("a/b", '/'), 1U);
+}
+
+TEST(detail_ascii, find_char_in_text_at_an_offset_into_a_constant) {
+    // GCC 15 and 16 in C++26 mode fold the find of std::string_view in this initializer to 11.
+    static constexpr std::string_view text = "http://h/a/b";
+    auto slash = slash_at{text.substr(8), 1};
+    EXPECT_EQ(slash.index, 2U);
 }
 
 TEST(detail_ascii, hex_value_of_every_byte) {

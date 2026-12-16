@@ -25,6 +25,18 @@ constexpr auto ascii_iequals(std::string_view a, std::string_view b) noexcept ->
     return true;
 }
 
+/// The same as `text.find(c, pos)`. That call, which reaches __builtin_memchr, gets a wrong index from GCC 15 and 16 in
+/// C++26 mode when the compiler folds it on text at an offset into a constant; fixed in GCC 17 by
+/// https://gcc.gnu.org/g:8b93d6bf0706bdf7f5116c79a051eb31f0fbab22 (https://gcc.gnu.org/PR127218).
+constexpr auto find_char(std::string_view text, char c, std::size_t pos = 0) noexcept -> std::size_t {
+    for (std::size_t i = pos; i < text.size(); ++i) {
+        if (text[i] == c) {
+            return i;
+        }
+    }
+    return std::string_view::npos;
+}
+
 /// The value 0 to 15 of a hexadecimal digit, or -1 when `c` is not one.
 constexpr auto hex_value(char c) noexcept -> int {
     if (c >= '0' && c <= '9') {

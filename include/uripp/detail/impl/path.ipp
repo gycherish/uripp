@@ -100,7 +100,7 @@ constexpr auto remove_dot_segments_to(std::string_view path, char* out) noexcept
             break;
         } else {
             // The first segment, with the '/' before it if any.
-            const std::size_t slash = path.find('/', in[0] == '/' ? i + 1 : i);
+            const std::size_t slash = find_char(path, '/', in[0] == '/' ? i + 1 : i);
             const std::size_t segment_end = slash == std::string_view::npos ? path.size() : slash;
             for (; i < segment_end; ++i) {
                 out[length++] = path[i];
@@ -113,7 +113,7 @@ constexpr auto remove_dot_segments_to(std::string_view path, char* out) noexcept
 constexpr auto has_dot_segments(std::string_view path) noexcept -> bool {
     std::size_t begin = 0;
     while (begin <= path.size()) {
-        const std::size_t slash = path.find('/', begin);
+        const std::size_t slash = find_char(path, '/', begin);
         const std::size_t end = slash == std::string_view::npos ? path.size() : slash;
         const std::string_view segment = path.substr(begin, end - begin);
         if (segment == "." || segment == "..") {
