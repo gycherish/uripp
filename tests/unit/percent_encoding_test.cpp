@@ -185,10 +185,13 @@ TEST(percent_encoding, the_buffer_forms_return_the_length_written) {
     static_assert(std::is_same_v<decltype(decode(std::declval<buffer>(), "")), uripp::result<std::size_t>>);
     static_assert(std::is_same_v<decltype(encoded_size("", uripp::path_chars)), std::size_t>);
     static_assert(std::is_same_v<decltype(decoded_size("")), uripp::result<std::size_t>>);
-    static_assert(noexcept(encode(std::declval<buffer>(), "", uripp::path_chars)));
-    static_assert(noexcept(decode(std::declval<buffer>(), "")));
-    static_assert(noexcept(encoded_size("", uripp::path_chars)) && noexcept(decoded_size("")));
-    static_assert(noexcept(decoded_equals("", "")) && noexcept(decoded_iequals("", "")));
+    // Not "": libc++ does not mark the construction of a std::string_view from a pointer noexcept.
+    static_assert(noexcept(encode(std::declval<buffer>(), std::string_view{}, uripp::path_chars)));
+    static_assert(noexcept(decode(std::declval<buffer>(), std::string_view{})));
+    static_assert(
+        noexcept(encoded_size(std::string_view{}, uripp::path_chars)) && noexcept(decoded_size(std::string_view{})));
+    static_assert(noexcept(decoded_equals(std::string_view{}, std::string_view{})) &&
+        noexcept(decoded_iequals(std::string_view{}, std::string_view{})));
     SUCCEED();
 }
 

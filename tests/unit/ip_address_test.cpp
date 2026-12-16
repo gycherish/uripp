@@ -38,7 +38,8 @@ static_assert(
     !std::is_constructible_v<ipv4_address, std::string_view> && !std::is_constructible_v<ipv4_address, const char*>);
 static_assert(
     !std::is_constructible_v<ipv6_address, std::string_view> && !std::is_constructible_v<ipv6_address, const char*>);
-static_assert(noexcept(parse_ipv4_address("")) && noexcept(parse_ipv6_address("")));
+// Not "": libc++ does not mark the construction of a std::string_view from a pointer noexcept.
+static_assert(noexcept(parse_ipv4_address(std::string_view{})) && noexcept(parse_ipv6_address(std::string_view{})));
 
 /// The address of a text that must parse.
 auto v4(std::string_view text) -> ipv4_address {

@@ -43,6 +43,21 @@ auto operator new(std::size_t size) -> void* {
     std::abort();
 }
 
+// What the default nothrow form does. It is replaced too because memory from it is freed by the operator delete below:
+// libstdc++ gets the buffer of std::stable_sort from it, and AddressSanitizer reports its own operator new paired with
+// free.
+auto operator new(std::size_t size, const std::nothrow_t& /*tag*/) noexcept -> void* {
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+    try {
+        return ::operator new(size);
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
+#else
+    return ::operator new(size);
+#endif
+}
+
 // Once GCC inlines a std::allocator call of operator new, it pairs that call with the free below and warns, although
 // replacing the global allocation functions with malloc and free is valid.
 #if defined(__GNUC__) && !defined(__clang__)
@@ -53,6 +68,8 @@ auto operator new(std::size_t size) -> void* {
 auto operator delete(void* p) noexcept -> void { std::free(p); }
 
 auto operator delete(void* p, std::size_t /*size*/) noexcept -> void { std::free(p); }
+
+auto operator delete(void* p, const std::nothrow_t& /*tag*/) noexcept -> void { std::free(p); }
 
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic pop
