@@ -131,7 +131,7 @@ TEST(segments_view, standard_algorithms_walk_backwards) {
 
     constexpr std::string_view path = "a/b/a/c";
     const segments_view repeated = path_view(path);
-    const auto last_a = std::ranges::find_last(repeated, "a");
+    const auto last_a = std::ranges::find_last(repeated, std::string_view{"a"});
     EXPECT_EQ(last_a.begin()->data(), path.data() + 4);
     EXPECT_EQ(last_a.end(), repeated.end());
 }
@@ -200,7 +200,7 @@ TEST(segments_view, segment_iterators_outlive_their_view) {
     segments_view::iterator it;
     {
         const segments_view view = path_view(path);
-        it = std::ranges::find(view, "y");
+        it = std::ranges::find(view, std::string_view{"y"});
     }
     EXPECT_EQ(*it, "y");
     EXPECT_EQ(it->data(), path.data() + 3);

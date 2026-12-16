@@ -43,9 +43,20 @@ auto operator new(std::size_t size) -> void* {
     std::abort();
 }
 
+// Once GCC inlines a std::allocator call of operator new, it pairs that call with the free below and warns, although
+// replacing the global allocation functions with malloc and free is valid.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
+#endif
+
 auto operator delete(void* p) noexcept -> void { std::free(p); }
 
 auto operator delete(void* p, std::size_t /*size*/) noexcept -> void { std::free(p); }
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace {
 

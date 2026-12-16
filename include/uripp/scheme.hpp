@@ -48,7 +48,7 @@ public:
     }
 
     /// Removes the entry of `scheme`; whether there was one.
-    auto erase(std::string_view scheme) -> bool { return m_entries.erase(scheme) != 0; }
+    auto erase(std::string_view scheme) -> bool;
 
     [[nodiscard]] auto find(std::string_view scheme) const noexcept -> std::optional<scheme_info>;
 

@@ -212,7 +212,7 @@ TEST(params_view, standard_algorithms_walk_backwards) {
 
     auto matches = view.find_all("a");
     EXPECT_EQ(matches.back().text(), "a=3");
-    EXPECT_EQ(std::ranges::find_last(view, "b", &uripp::param_view::key).begin()->value(), "2");
+    EXPECT_EQ(std::ranges::find_last(view, std::string_view{"b"}, &uripp::param_view::key).begin()->value(), "2");
 }
 
 TEST(params_view, splits_the_query_at_separators) {
