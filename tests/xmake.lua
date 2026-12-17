@@ -94,3 +94,5 @@ if has_config("fuzz") then
         target_end()
     end
 end
+
+includes("benchmark")

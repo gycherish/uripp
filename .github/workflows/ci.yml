@@ -116,10 +116,10 @@ jobs:
       - name: Configure
         run: |
           clang-tidy --version
-          xmake f -m debug --toolchain=clang --fuzz=y -y
+          xmake f -m debug --toolchain=clang --fuzz=y --benchmarks=y -y
       - name: Check
         # Each unit test file belongs to two targets, so the files are named rather than the targets.
-        run: xmake check clang.tidy --quiet -f "tests/*.cpp:tests/unit/*.cpp:tests/fuzz/*.cpp:examples/*.cpp"
+        run: xmake check clang.tidy --quiet -f "tests/*.cpp:tests/unit/*.cpp:tests/fuzz/*.cpp:tests/benchmark/*.cpp:examples/*.cpp"
 
   coverage:
     name: Coverage
