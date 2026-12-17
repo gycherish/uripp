@@ -28,11 +28,12 @@ using uripp::detail::group_run;
 using uripp::detail::path_head_of;
 using uripp::detail::piece;
 using uripp::detail::piece_list;
+using uripp::detail::piece_seq;
 using uripp_test::head_facts;
 
-auto sources_of(const piece_list& list) -> std::vector<std::string_view> {
+template <class Pieces> auto sources_of(const Pieces& pieces) -> std::vector<std::string_view> {
     std::vector<std::string_view> sources;
-    for (const piece& p : list) {
+    for (const piece& p : pieces) {
         sources.push_back(p.source());
     }
     return sources;
@@ -91,6 +92,23 @@ TEST(detail_piece, push_back_and_append_add_at_the_end) {
     }
     EXPECT_EQ(full.count(), piece_list::capacity);
     EXPECT_EQ(full.length(), piece_list::capacity);
+}
+
+TEST(detail_piece, a_piece_seq_holds_one_piece_or_refers_to_a_list) {
+    EXPECT_TRUE(sources_of(piece_seq{}).empty());
+
+    const piece_seq single = piece{"a"};
+    const piece_seq copy = single;
+    EXPECT_EQ(sources_of(copy), (std::vector<std::string_view>{"a"}));
+    EXPECT_NE(copy.begin(), single.begin());
+
+    const piece_list list{piece{"b"}, piece{":c"}};
+    const piece_seq referring{list};
+    const piece_seq referring_copy = referring;
+    EXPECT_EQ(referring_copy.begin(), list.begin());
+    EXPECT_EQ(referring_copy.end(), list.end());
+    EXPECT_EQ(head_facts(referring.head()), head_facts(path_head_of("b:c")));
+    EXPECT_EQ(head_facts(single.head()), head_facts(path_head_of("a")));
 }
 
 TEST(detail_piece, the_head_of_pieces_is_that_of_the_path_they_write) {

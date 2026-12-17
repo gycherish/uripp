@@ -172,16 +172,16 @@ auto normalized_parts(const Uri& u, const normalization_plan& plan, std::string&
         parts.password = result_of(rewritten::password);
     }
     if (plan.canonical_host) {
-        parts.host = piece_list{piece{plan.canonical_ipv6()}};
+        parts.host = piece{plan.canonical_ipv6()};
     } else if (is_written(rewritten::host)) {
-        parts.host = piece_list{result_of(rewritten::host)};
+        parts.host = result_of(rewritten::host);
     }
     if (plan.removes_port) {
         parts.port.reset();
     }
-    parts.path = piece_list{plan.slashes_path ? piece{std::string_view{"/"}} : result_of(rewritten::path)};
+    parts.path = plan.slashes_path ? piece{std::string_view{"/"}} : result_of(rewritten::path);
     if (is_written(rewritten::query)) {
-        parts.query = piece_list{result_of(rewritten::query)};
+        parts.query = result_of(rewritten::query);
     }
     if (is_written(rewritten::fragment)) {
         parts.fragment = result_of(rewritten::fragment);

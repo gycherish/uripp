@@ -23,6 +23,7 @@ using uripp::detail::extent_index;
 using uripp::detail::layout;
 using uripp::detail::piece;
 using uripp::detail::piece_list;
+using uripp::detail::piece_seq;
 using uripp::detail::text_range;
 using uripp::detail::uri_parts;
 using uripp_test::view_of;
@@ -40,9 +41,9 @@ auto range_in(std::string_view text, const std::optional<piece>& p) -> std::opti
     return range_in(text, *p);
 }
 
-auto ranges_in(std::string_view text, const piece_list& list) -> std::vector<text_range> {
+auto ranges_in(std::string_view text, const piece_seq& pieces) -> std::vector<text_range> {
     std::vector<text_range> ranges;
-    for (const piece& p : list) {
+    for (const piece& p : pieces) {
         ranges.push_back(range_in(text, p));
     }
     return ranges;
@@ -60,7 +61,7 @@ auto items_of(const layout& plan) -> std::vector<std::pair<std::string_view, std
     std::vector<std::pair<std::string_view, std::size_t>> items;
     items.reserve(plan.count());
     for (std::size_t k = 0; k < plan.count(); ++k) {
-        items.emplace_back(plan[k].content.source(), plan[k].at);
+        items.emplace_back(plan[k].content->source(), plan[k].at);
     }
     return items;
 }
@@ -77,7 +78,7 @@ TEST(detail_layout, parts_of_refers_to_the_components_in_the_text) {
     EXPECT_EQ(range_in(text, parts.port), (text_range{.begin = 10, .end = 11}));
     EXPECT_EQ(ranges_in(text, parts.path), (std::vector<text_range>{{.begin = 11, .end = 13}}));
     EXPECT_TRUE(parts.query.has_value());
-    EXPECT_EQ(ranges_in(text, parts.query.value_or(piece_list{})), (std::vector<text_range>{{.begin = 14, .end = 15}}));
+    EXPECT_EQ(ranges_in(text, parts.query.value_or(piece_seq{})), (std::vector<text_range>{{.begin = 14, .end = 15}}));
     EXPECT_EQ(range_in(text, parts.fragment), (text_range{.begin = 16, .end = 17}));
 }
 
@@ -89,7 +90,7 @@ TEST(detail_layout, parts_of_keeps_empty_components_apart_from_missing_ones) {
     EXPECT_TRUE(parts.has_authority);
     EXPECT_EQ(range_in(text, parts.user), (text_range{.begin = 2, .end = 2}));
     EXPECT_FALSE(parts.password.has_value());
-    EXPECT_EQ(parts.host.length(), 0U);
+    EXPECT_EQ(ranges_in(text, parts.host), (std::vector<text_range>{{.begin = 3, .end = 3}}));
     EXPECT_EQ(range_in(text, parts.port), (text_range{.begin = 4, .end = 4}));
     EXPECT_TRUE(parts.query.has_value());
     EXPECT_EQ(range_in(text, parts.fragment), (text_range{.begin = 6, .end = 6}));
@@ -118,11 +119,12 @@ TEST(detail_layout, extents_of_places_each_component_that_exists) {
 }
 
 TEST(detail_layout, places_each_piece_after_the_one_before) {
+    const piece_list path{piece{"a"}, piece{"b"}};
     const uri_parts parts{.scheme = piece{"s"},
         .has_authority = true,
         .host = {piece{"h"}},
-        .path = {piece{"a"}, piece{"b"}},
-        .query = piece_list{piece{"q"}}};
+        .path = piece_seq{path},
+        .query = piece{"q"}};
     const layout plan{parts};
     EXPECT_EQ(plan.length(), 10U);
     EXPECT_EQ(items_of(plan),
@@ -138,8 +140,8 @@ TEST(detail_layout, places_each_piece_after_the_one_before) {
 }
 
 TEST(detail_layout, leaves_out_empty_pieces_but_places_empty_components) {
-    const uri_parts parts{
-        .has_authority = true, .user = piece{""}, .path = {piece{""}, piece{"/a"}}, .fragment = piece{""}};
+    const piece_list path{piece{""}, piece{"/a"}};
+    const uri_parts parts{.has_authority = true, .user = piece{""}, .path = piece_seq{path}, .fragment = piece{""}};
     const layout plan{parts};
     EXPECT_EQ(items_of(plan),
         (std::vector<std::pair<std::string_view, std::size_t>>{{"//", 0}, {"@", 2}, {"/a", 3}, {"#", 5}}));
@@ -153,10 +155,8 @@ TEST(detail_layout, leaves_out_empty_pieces_but_places_empty_components) {
 }
 
 TEST(detail_layout, places_a_host_of_several_pieces) {
-    const uri_parts parts{.scheme = piece{"s"},
-        .has_authority = true,
-        .host = {piece{"["}, piece{"v1.x"}, piece{"]"}},
-        .port = piece{"8"}};
+    const piece_list host{piece{"["}, piece{"v1.x"}, piece{"]"}};
+    const uri_parts parts{.scheme = piece{"s"}, .has_authority = true, .host = piece_seq{host}, .port = piece{"8"}};
     const layout plan{parts};
     EXPECT_EQ(items_of(plan),
         (std::vector<std::pair<std::string_view, std::size_t>>{

@@ -72,13 +72,7 @@ inline auto segments_ref::precedes(iterator first, iterator last) const noexcept
 }
 
 inline auto segments_ref::segment_at(std::size_t offset) const noexcept -> iterator {
-    const segments_view segments = current();
-    for (iterator it = segments.begin(); it != segments.end(); ++it) {
-        if (offset_of(it) == offset) {
-            return it;
-        }
-    }
-    return segments.end();
+    return current().segment_at(offset);
 }
 
 inline auto segments_ref::original_piece(std::string_view segment) noexcept -> result<detail::piece> {

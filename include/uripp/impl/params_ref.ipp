@@ -97,15 +97,7 @@ inline auto params_ref::precedes(iterator first, iterator last) const noexcept -
     return before;
 }
 
-inline auto params_ref::param_at(std::size_t offset) const noexcept -> iterator {
-    const params_view params = current();
-    for (iterator it = params.begin(); it != params.end(); ++it) {
-        if (offset_of(it) == offset) {
-            return it;
-        }
-    }
-    return params.end();
-}
+inline auto params_ref::param_at(std::size_t offset) const noexcept -> iterator { return current().param_at(offset); }
 
 inline auto params_ref::original_value(std::optional<std::string_view> value) const noexcept
     -> result<std::optional<detail::piece>> {

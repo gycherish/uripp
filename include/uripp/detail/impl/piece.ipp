@@ -26,7 +26,7 @@ constexpr auto scan_encoded(
 constexpr auto piece::encoded(std::string_view bytes, const charset& allowed, bool space_as_plus) noexcept -> piece {
     piece p{bytes};
     p.m_length = encoded_length(bytes, allowed, space_as_plus);
-    p.m_allowed = allowed;
+    p.m_allowed = &allowed;
     p.m_encoded = true;
     p.m_space_as_plus = space_as_plus;
     return p;
@@ -54,7 +54,7 @@ inline auto piece::write(char* out) const noexcept -> char* {
         return out + m_length;
     }
     if (m_encoded) {
-        return encode_into(out, m_source, m_allowed, m_space_as_plus);
+        return encode_into(out, m_source, *m_allowed, m_space_as_plus);
     }
     if (!m_source.empty()) {
         std::memcpy(out, m_source.data(), m_source.size());
@@ -66,7 +66,7 @@ constexpr auto piece::scan(path_head_scanner& scanner) const noexcept -> void {
     if (m_generator) {
         m_generator->scan(scanner);
     } else if (m_encoded) {
-        scan_encoded(m_source, m_allowed, m_space_as_plus, scanner);
+        scan_encoded(m_source, *m_allowed, m_space_as_plus, scanner);
     } else {
         scanner.add(m_source);
     }
@@ -87,13 +87,10 @@ constexpr auto piece_list::length() const noexcept -> std::size_t {
     return total;
 }
 
-constexpr auto piece_list::head() const noexcept -> path_head {
+constexpr auto head_of(const piece* first, const piece* last) noexcept -> path_head {
     path_head_scanner scanner;
-    for (const piece& p : *this) {
-        if (scanner.done()) {
-            break;
-        }
-        p.scan(scanner);
+    for (; first != last && !scanner.done(); ++first) {
+        first->scan(scanner);
     }
     return scanner.head();
 }
@@ -201,7 +198,7 @@ template <class Element> auto group_generator<Element>::write(char* out, std::si
             return false;
         }
         if (encodes(kind)) {
-            out = encode_into(out, bytes, m_allowed, m_space_as_plus);
+            out = encode_into(out, bytes, *m_allowed, m_space_as_plus);
         } else if (!bytes.empty()) {
             std::memcpy(out, bytes.data(), bytes.size());
             out += bytes.size();
@@ -217,7 +214,7 @@ template <class Element> auto group_generator<Element>::write(char* out, std::si
 template <class Element> auto group_generator<Element>::scan(path_head_scanner& scanner) const noexcept -> void {
     visit_runs([&](std::string_view bytes, group_run kind) -> bool {
         if (encodes(kind)) {
-            scan_encoded(bytes, m_allowed, m_space_as_plus, scanner);
+            scan_encoded(bytes, *m_allowed, m_space_as_plus, scanner);
         } else {
             scanner.add(bytes);
         }

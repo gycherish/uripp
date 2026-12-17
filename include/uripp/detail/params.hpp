@@ -1,11 +1,15 @@
 #pragma once
 
+#include "uripp/charset.hpp"
 #include "uripp/detail/percent.hpp"
 #include "uripp/types.hpp"
 
 #include <string_view>
 
 namespace uripp::detail {
+
+/// The bytes that a key or value written under semicolon_separator leaves as they are.
+inline constexpr charset param_chars_without_semicolon = param_chars - charset{";"};
 
 constexpr auto is_param_separator(char c, bool semicolon) noexcept -> bool {
     return c == '&' || (semicolon && c == ';');

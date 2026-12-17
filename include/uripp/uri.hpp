@@ -290,14 +290,14 @@ public:
     /// An empty query leaves "?".
     [[nodiscard]] auto set_query(std::string_view query) -> result<void> {
         return set_validated(detail::component::query, query,
-            [query](detail::uri_parts& parts) -> void { parts.query = detail::piece_list{detail::piece{query}}; });
+            [query](detail::uri_parts& parts) -> void { parts.query = detail::piece{query}; });
     }
 
     /// As set_query, with the bytes encoded by query_chars: '&' and '=' are not encoded. A parameter is set with
     /// params().
     [[nodiscard]] auto set_decoded_query(std::string_view query) -> result<void> {
         return edit([query](detail::uri_parts& parts) -> void {
-            parts.query = detail::piece_list{detail::piece::encoded(query, query_chars, false)};
+            parts.query = detail::piece::encoded(query, query_chars, false);
         });
     }
 
@@ -376,16 +376,15 @@ private:
     static auto set_userinfo_part(detail::uri_parts& parts, std::string_view userinfo, const MakePiece& make) noexcept
         -> void;
 
-    static auto set_host_part(detail::uri_parts& parts, const detail::piece_list& host) noexcept -> void {
+    static auto set_host_part(detail::uri_parts& parts, const detail::piece_seq& host) noexcept -> void {
         parts.has_authority = true;
         parts.host = host;
     }
 
     /// Sets the host to '[', `address` and ']', without copying `address`.
     [[nodiscard]] auto set_host_in_brackets(std::string_view address) -> result<void> {
-        return edit([address](detail::uri_parts& parts) -> void {
-            set_host_part(parts, {detail::piece{"["}, detail::piece{address}, detail::piece{"]"}});
-        });
+        const detail::piece_list host{detail::piece{"["}, detail::piece{address}, detail::piece{"]"}};
+        return edit([&host](detail::uri_parts& parts) -> void { set_host_part(parts, detail::piece_seq{host}); });
     }
 
     static auto remove_authority_part(detail::uri_parts& parts) noexcept -> void {
@@ -403,13 +402,13 @@ private:
 
     /// For segments_ref.
     [[nodiscard]] auto rewrite_path(const detail::piece_list& path) -> result<void> {
-        return edit([&path](detail::uri_parts& parts) -> void { parts.path = path; });
+        return edit([&path](detail::uri_parts& parts) -> void { parts.path = detail::piece_seq{path}; });
     }
 
     /// For params_ref: the query becomes `query`; without it, the query is removed.
     [[nodiscard]] auto rewrite_query(const detail::piece_list* query) -> result<void> {
         return edit([query](detail::uri_parts& parts) -> void {
-            parts.query = query != nullptr ? std::optional<detail::piece_list>{*query} : std::nullopt;
+            parts.query = query != nullptr ? std::optional<detail::piece_seq>{detail::piece_seq{*query}} : std::nullopt;
         });
     }
 

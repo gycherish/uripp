@@ -123,11 +123,20 @@ public:
 
 private:
     friend struct detail::access;
+    friend class segments_ref;
 
     /// The view of a path the library has validated.
     constexpr explicit segments_view(std::string_view path) noexcept : m_path{path} {}
 
     [[nodiscard]] constexpr auto first_segment() const noexcept -> std::size_t { return is_absolute() ? 1 : 0; }
+
+    /// The segment that starts `offset` bytes into the path; end() when none does.
+    [[nodiscard]] constexpr auto segment_at(std::size_t offset) const noexcept -> iterator {
+        const std::size_t first = first_segment();
+        const bool starts_segment =
+            !empty() && offset <= m_path.size() && (offset == first || (offset > first && m_path[offset - 1] == '/'));
+        return starts_segment ? iterator{m_path, offset} : end();
+    }
 
     /// What a precondition violation reads: nothing, at the end of the path.
     [[nodiscard]] constexpr auto empty_at_end() const noexcept -> std::string_view {

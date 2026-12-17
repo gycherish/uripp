@@ -24,7 +24,7 @@ inline auto uri::parse(std::string_view text, grammar g, parse_options options) 
 inline auto uri::from_origin_form(origin_form_view view) -> result<uri> {
     detail::uri_parts parts{.path = {detail::piece{view.path()}}};
     if (view.has_query()) {
-        parts.query = detail::piece_list{detail::piece{view.query()}};
+        parts.query = detail::piece{view.query()};
     }
     result<detail::assembled> assembled = detail::assemble(parts);
     if (!assembled) {
@@ -146,9 +146,9 @@ inline auto uri::set_path_absolute(bool absolute) -> result<bool> {
     if (!absolute && has_authority() && path.size() > 1) {
         return false;
     }
-    const result<void> changed = edit([path, absolute](detail::uri_parts& parts) -> void {
-        parts.path = absolute ? detail::piece_list{detail::piece{"/"}, detail::piece{path}}
-                              : detail::piece_list{detail::piece{path.substr(1)}};
+    const detail::piece_list absolute_path{detail::piece{"/"}, detail::piece{path}};
+    const result<void> changed = edit([&absolute_path, path, absolute](detail::uri_parts& parts) -> void {
+        parts.path = absolute ? detail::piece_seq{absolute_path} : detail::piece_seq{detail::piece{path.substr(1)}};
     });
     if (!changed) {
         return std::unexpected{changed.error()};

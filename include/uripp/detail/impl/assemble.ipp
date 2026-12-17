@@ -95,7 +95,7 @@ inline auto rewrite(std::string& text, const uri_parts& parts) -> result<offset_
     bool in_place = size <= text.capacity();
     std::size_t kept_end = 0;
     for (std::size_t k = 0; k < plan.count(); ++k) {
-        const piece& p = plan[k].content;
+        const piece& p = *plan[k].content;
         from[k] = no_position;
         if (!p.is_encoded() && !p.is_generated() && starts_in(p.source(), text)) {
             from[k] = offset_in(text, p.source());
@@ -117,17 +117,17 @@ inline auto rewrite(std::string& text, const uri_parts& parts) -> result<offset_
         // those that move right next, from the right; the new items last.
         for (std::size_t k = 0; k < plan.count(); ++k) {
             if (from[k] != no_position && plan[k].at <= from[k]) {
-                std::memmove(buffer + plan[k].at, buffer + from[k], plan[k].content.length());
+                std::memmove(buffer + plan[k].at, buffer + from[k], plan[k].content->length());
             }
         }
         for (std::size_t k = plan.count(); k-- > 0;) {
             if (from[k] != no_position && plan[k].at > from[k]) {
-                std::memmove(buffer + plan[k].at, buffer + from[k], plan[k].content.length());
+                std::memmove(buffer + plan[k].at, buffer + from[k], plan[k].content->length());
             }
         }
         for (std::size_t k = 0; k < plan.count(); ++k) {
             if (from[k] == no_position) {
-                plan[k].content.write(buffer + plan[k].at);
+                plan[k].content->write(buffer + plan[k].at);
             }
         }
         return size;

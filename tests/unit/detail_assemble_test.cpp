@@ -27,6 +27,7 @@ using uripp::detail::component_extents;
 using uripp::detail::group_generator;
 using uripp::detail::piece;
 using uripp::detail::piece_list;
+using uripp::detail::piece_seq;
 using uripp::detail::uri_parts;
 using uripp_test::error_of;
 using uripp_test::parsed_offsets;
@@ -63,7 +64,7 @@ TEST(detail_assemble, assembles_every_combination_of_components) {
             expected += uripp::detail::legality_prefix((mask & 1) != 0, parts.has_authority, path);
             expected += path;
             if ((mask & 16) != 0) {
-                parts.query = piece_list{piece{"q"}};
+                parts.query = piece{"q"};
                 expected += "?q";
             }
             if ((mask & 32) != 0) {
@@ -92,7 +93,7 @@ TEST(detail_assemble, empty_components_exist) {
         .host = {piece{""}},
         .port = piece{""},
         .path = {},
-        .query = piece_list{},
+        .query = piece_seq{},
         .fragment = piece{""}};
     const auto concatenated = uripp::detail::concat(parts);
     EXPECT_EQ(concatenated.text, "://:@:?#");
@@ -101,11 +102,13 @@ TEST(detail_assemble, empty_components_exist) {
 }
 
 TEST(detail_assemble, a_uri_from_parts_takes_their_text) {
+    const piece_list path{piece{"a"}, piece{"/"}, piece::encoded("b c", uripp::path_chars, false)};
+    const piece_list query{piece{"x=1"}, piece{"&"}, piece{"y"}};
     const uri_parts parts{.scheme = piece{"http"},
         .has_authority = true,
         .host = {piece::encoded("\xC3\xA9t\xC3\xA9", uripp::host_name_chars, false)},
-        .path = {piece{"a"}, piece{"/"}, piece::encoded("b c", uripp::path_chars, false)},
-        .query = piece_list{piece{"x=1"}, piece{"&"}, piece{"y"}}};
+        .path = piece_seq{path},
+        .query = piece_seq{query}};
     const auto assembled = uripp::detail::assemble(parts);
     ASSERT_TRUE(assembled.has_value());
     EXPECT_EQ(assembled->text, "http://%C3%A9t%C3%A9/a/b%20c?x=1&y");
@@ -115,7 +118,8 @@ TEST(detail_assemble, a_uri_from_parts_takes_their_text) {
 }
 
 TEST(detail_assemble, write_layout_writes_into_the_capacity_it_finds) {
-    const uri_parts parts{.scheme = piece{"s"}, .path = {piece{"a"}, piece::encoded(" ", uripp::path_chars, false)}};
+    const piece_list path{piece{"a"}, piece::encoded(" ", uripp::path_chars, false)};
+    const uri_parts parts{.scheme = piece{"s"}, .path = piece_seq{path}};
     const uripp::detail::layout plan{parts};
     std::string out;
     out.reserve(100);
@@ -177,7 +181,7 @@ TEST(detail_assemble, rewrite_works_in_place_when_it_can) {
         .has_authority = true,
         .host = {piece{"longer-host"}},
         .path = {piece{old.substr(5, 5)}},
-        .query = piece_list{piece{"q"}},
+        .query = piece{"q"},
         .fragment = piece{old.substr(17)}};
     auto offsets = uripp::detail::rewrite(text, parts);
     ASSERT_TRUE(offsets.has_value());
@@ -188,7 +192,8 @@ TEST(detail_assemble, rewrite_works_in_place_when_it_can) {
 
     // Kept parts out of order: a new buffer, with the same capacity.
     const std::string_view now{text};
-    parts = uri_parts{.path = {piece{now.substr(16, 4)}, piece{now.substr(4, 1)}}};
+    const piece_list swapped{piece{now.substr(16, 4)}, piece{now.substr(4, 1)}};
+    parts = uri_parts{.path = piece_seq{swapped}};
     offsets = uripp::detail::rewrite(text, parts);
     ASSERT_TRUE(offsets.has_value());
     EXPECT_EQ(text, "pathl");
@@ -214,9 +219,8 @@ TEST(detail_assemble, rewrite_writes_a_generated_piece_in_place_only_when_it_rea
     const std::string_view old{text};
     const std::vector<std::string_view> group{"x", "yz"};
     const group_generator<std::string_view> generator{group.data(), group.size(), uripp::segment_chars, false, false};
-    uri_parts parts{.scheme = piece{old.substr(0, 1)},
-        .path = {piece{"/"}, piece::generated(generator, 4, true), piece{old.substr(2, 2)}},
-        .query = piece_list{piece{old.substr(7)}}};
+    const piece_list path{piece{"/"}, piece::generated(generator, 4, true), piece{old.substr(2, 2)}};
+    uri_parts parts{.scheme = piece{old.substr(0, 1)}, .path = piece_seq{path}, .query = piece{old.substr(7)}};
     auto offsets = uripp::detail::rewrite(text, parts);
     ASSERT_TRUE(offsets.has_value());
     EXPECT_EQ(text, "s:/x/yz/a?q");
@@ -227,9 +231,9 @@ TEST(detail_assemble, rewrite_writes_a_generated_piece_in_place_only_when_it_rea
     const std::string_view now{text};
     const std::vector<std::string_view> own{now.substr(5, 2), now.substr(3, 1)};
     const group_generator<std::string_view> reading{own.data(), own.size(), uripp::segment_chars, false, false};
-    parts = uri_parts{.scheme = piece{now.substr(0, 1)},
-        .path = {piece{"/"}, piece::generated(reading, 4, false)},
-        .query = piece_list{piece{now.substr(10)}}};
+    const piece_list reading_path{piece{"/"}, piece::generated(reading, 4, false)};
+    parts =
+        uri_parts{.scheme = piece{now.substr(0, 1)}, .path = piece_seq{reading_path}, .query = piece{now.substr(10)}};
     offsets = uripp::detail::rewrite(text, parts);
     ASSERT_TRUE(offsets.has_value());
     EXPECT_EQ(text, "s:/yz/x?q");
@@ -238,7 +242,7 @@ TEST(detail_assemble, rewrite_writes_a_generated_piece_in_place_only_when_it_rea
 }
 
 TEST(detail_assemble, the_parts_and_the_layout_fit_on_the_stack) {
-    // Both live on the stack of every change; a change to piece_list or to the layout shows here.
+    // Both live on the stack of every change; a change to piece_seq or to the layout shows here.
     RecordProperty("sizeof_uri_parts", static_cast<int>(sizeof(uri_parts)));
     RecordProperty("sizeof_layout", static_cast<int>(sizeof(uripp::detail::layout)));
     EXPECT_LE(sizeof(uri_parts) + sizeof(uripp::detail::layout), 8192U);
@@ -249,7 +253,7 @@ TEST(detail_assemble, a_result_longer_than_max_length_fails_before_writing) {
     const std::string block((uripp::max_length / 16) + 1, '/');
     const piece p{block};
     const piece_list eight{p, p, p, p, p, p, p, p};
-    const uri_parts parts{.path = eight, .query = eight};
+    const uri_parts parts{.path = piece_seq{eight}, .query = piece_seq{eight}};
     EXPECT_EQ(error_of(uripp::detail::assemble(parts)), error::result_too_long);
     std::string text = "s:a";
     EXPECT_EQ(error_of(uripp::detail::rewrite(text, parts)), error::result_too_long);

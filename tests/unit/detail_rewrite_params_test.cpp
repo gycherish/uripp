@@ -134,7 +134,8 @@ TEST(detail_rewrite_params, a_value_from_the_text_itself_goes_into_a_new_buffer)
 TEST(detail_rewrite_params, a_result_longer_than_max_length_fails_before_writing) {
     // Eight encoded views of one block add up past max_length, so the test allocates only a 24th of it.
     const std::string block((uripp::max_length / 24) + 1, 'x');
-    const piece p = piece::encoded(block, uripp::charset{}, false);
+    const uripp::charset nothing_allowed{};
+    const piece p = piece::encoded(block, nothing_allowed, false);
     const piece_list value{p, p, p, p, p, p, p, p};
     std::string text = "?a=1#f";
     EXPECT_EQ(error_of(rewrite_params(text, parsed_offsets(text), {}, "a", &value)), error::result_too_long);

@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <string_view>
 
 namespace uripp::detail {
 
@@ -22,11 +23,11 @@ struct uri_parts {
     std::optional<piece> user{};
     std::optional<piece> password{};
     /// An IP literal set from address text is three pieces, '[', the text and ']', so that the text is not copied.
-    piece_list host{};
+    piece_seq host{};
     std::optional<piece> port{};
     /// Without the prefix that the assembly adds.
-    piece_list path{};
-    std::optional<piece_list> query{};
+    piece_seq path{};
+    std::optional<piece_seq> query{};
     std::optional<piece> fragment{};
 };
 
@@ -41,8 +42,22 @@ constexpr auto extent_index(component c) noexcept -> std::size_t { return static
 /// Where `offsets`, the table of a text of `size` bytes, puts each component that exists.
 constexpr auto extents_of(const offset_table& offsets, std::size_t size) noexcept -> component_extents;
 
+/// The delimiters that an assembly writes between components, as pieces that a layout refers to.
+inline constexpr piece colon_piece{std::string_view{":"}};
+inline constexpr piece double_slash_piece{std::string_view{"//"}};
+inline constexpr piece at_sign_piece{std::string_view{"@"}};
+inline constexpr piece question_mark_piece{std::string_view{"?"}};
+inline constexpr piece number_sign_piece{std::string_view{"#"}};
+
+/// Each text that legality_prefix gives, as a piece.
+inline constexpr std::array<piece, 4> prefix_pieces{piece{std::string_view{}}, piece{std::string_view{"/"}},
+    piece{std::string_view{"/."}}, piece{std::string_view{"./"}}};
+
+/// The piece of prefix_pieces whose text is `prefix`, a result of legality_prefix.
+constexpr auto prefix_piece(std::string_view prefix) noexcept -> const piece&;
+
 struct layout_item {
-    piece content{};
+    const piece* content{};
     std::size_t at{};
 };
 
@@ -53,7 +68,10 @@ public:
     /// 13 single items, and the pieces of the host, the path and the query.
     static constexpr std::size_t capacity = 13 + (3 * piece_list::capacity);
 
+    /// It refers to the pieces of `parts`, which must outlive it.
     constexpr explicit layout(const uri_parts& parts) noexcept;
+
+    explicit layout(const uri_parts&& parts) = delete;
 
     /// The largest std::size_t when the length does not fit one, and then the positions mean nothing.
     [[nodiscard]] constexpr auto length() const noexcept -> std::size_t { return m_length; }
@@ -70,7 +88,7 @@ public:
 private:
     constexpr auto add(const piece& p) noexcept -> text_range;
 
-    constexpr auto add(const piece_list& list) noexcept -> text_range;
+    constexpr auto add(const piece_seq& pieces) noexcept -> text_range;
 
     constexpr auto mark(component c, const text_range& range) noexcept -> void { m_extents[extent_index(c)] = range; }
 

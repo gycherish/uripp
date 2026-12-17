@@ -2,6 +2,7 @@
 
 #include "uripp/charset.hpp"
 #include "uripp/detail/access.hpp"
+#include "uripp/detail/params.hpp"
 #include "uripp/detail/piece.hpp"
 #include "uripp/detail/text_range.hpp"
 #include "uripp/error.hpp"
@@ -277,8 +278,9 @@ private:
 
     [[nodiscard]] auto key_chars() const noexcept -> charset { return value_chars() - charset{"="}; }
 
-    [[nodiscard]] auto encode_chars() const noexcept -> charset {
-        return m_rules.semicolon_separator ? param_chars - charset{";"} : param_chars;
+    /// Static, as the pieces that refer to it need.
+    [[nodiscard]] auto encode_chars() const noexcept -> const charset& {
+        return m_rules.semicolon_separator ? detail::param_chars_without_semicolon : param_chars;
     }
 
     [[nodiscard]] auto encoded(std::string_view bytes) const noexcept -> detail::piece {

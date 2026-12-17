@@ -60,8 +60,11 @@ public:
 
     constexpr explicit piece(std::string_view text) noexcept : m_source{text}, m_length{text.size()} {}
 
+    /// The piece refers to `allowed`, which must outlive it.
     [[nodiscard]] static constexpr auto encoded(
         std::string_view bytes, const charset& allowed, bool space_as_plus) noexcept -> piece;
+
+    static auto encoded(std::string_view bytes, const charset&& allowed, bool space_as_plus) -> piece = delete;
 
     /// The `length` bytes that `generator` writes; `independent` when none of them is read from the text being
     /// rewritten, so that it can be rewritten in place.
@@ -91,11 +94,15 @@ private:
     std::string_view m_source{};
     const piece_generator* m_generator{};
     std::size_t m_length{};
-    charset m_allowed{};
+    const charset* m_allowed{};
     bool m_encoded{};
     bool m_space_as_plus{};
     bool m_independent{};
 };
+
+/// The head of the path that the pieces from `first` to `last` write, as path_head_of gives it, found without
+/// writing the path.
+constexpr auto head_of(const piece* first, const piece* last) noexcept -> path_head;
 
 /// Fixed capacity, so that it never allocates.
 class piece_list {
@@ -130,7 +137,7 @@ public:
     [[nodiscard]] constexpr auto length() const noexcept -> std::size_t;
 
     /// The head of the path they write, as path_head_of gives it, found without writing the path.
-    [[nodiscard]] constexpr auto head() const noexcept -> path_head;
+    [[nodiscard]] constexpr auto head() const noexcept -> path_head { return head_of(begin(), end()); }
 
     /// Writes them at `out`, which has length() writable bytes that do not overlap their sources, and returns the end.
     auto write(char* out) const noexcept -> char*;
@@ -138,6 +145,35 @@ public:
 private:
     std::array<piece, capacity> m_items{};
     std::size_t m_count{};
+};
+
+/// One piece, which it holds, or the pieces of a piece_list, which it refers to: the list must outlive it. Small, so
+/// that the components of an edit are cheap to make and to copy.
+class piece_seq {
+public:
+    constexpr piece_seq() noexcept = default;
+
+    constexpr piece_seq(const piece& p) noexcept : m_single{p}, m_count{1} {}
+
+    constexpr explicit piece_seq(const piece_list& list) noexcept : m_list{&list} {}
+
+    explicit piece_seq(const piece_list&& list) = delete;
+
+    [[nodiscard]] constexpr auto begin() const noexcept -> const piece* {
+        return m_list != nullptr ? m_list->begin() : &m_single;
+    }
+
+    [[nodiscard]] constexpr auto end() const noexcept -> const piece* {
+        return m_list != nullptr ? m_list->end() : &m_single + m_count;
+    }
+
+    /// As piece_list::head.
+    [[nodiscard]] constexpr auto head() const noexcept -> path_head { return head_of(begin(), end()); }
+
+private:
+    piece m_single{};
+    std::size_t m_count{};
+    const piece_list* m_list{};
 };
 
 /// @name Groups
@@ -222,10 +258,14 @@ struct group_measure {
 /// encoded with one character set. The group must not change while the piece is used.
 template <class Element> class group_generator final : public piece_generator {
 public:
-    /// The `count` elements from `first`, encoded with `allowed` and `space_as_plus` when `encode`.
+    /// The `count` elements from `first`, encoded with `allowed` and `space_as_plus` when `encode`. It refers to
+    /// `allowed`, which must outlive it.
     constexpr group_generator(
         const Element* first, std::size_t count, const charset& allowed, bool encode, bool space_as_plus) noexcept
-        : m_first{first}, m_count{count}, m_allowed{allowed}, m_encode{encode}, m_space_as_plus{space_as_plus} {}
+        : m_first{first}, m_count{count}, m_allowed{&allowed}, m_encode{encode}, m_space_as_plus{space_as_plus} {}
+
+    group_generator(
+        const Element* first, std::size_t count, const charset&& allowed, bool encode, bool space_as_plus) = delete;
 
     [[nodiscard]] constexpr auto count() const noexcept -> std::size_t { return m_count; }
 
@@ -249,12 +289,12 @@ private:
 
     /// How many bytes the run `bytes` of `kind` writes; the largest std::size_t when that does not fit one.
     [[nodiscard]] constexpr auto written_length(std::string_view bytes, group_run kind) const noexcept -> std::size_t {
-        return encodes(kind) ? encoded_length(bytes, m_allowed, m_space_as_plus) : bytes.size();
+        return encodes(kind) ? encoded_length(bytes, *m_allowed, m_space_as_plus) : bytes.size();
     }
 
     const Element* m_first{};
     std::size_t m_count{};
-    charset m_allowed{};
+    const charset* m_allowed{};
     bool m_encode{};
     bool m_space_as_plus{};
 };

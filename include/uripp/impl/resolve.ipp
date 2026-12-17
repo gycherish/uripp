@@ -21,12 +21,12 @@ auto resolve(const Base& base, const Ref& ref) -> result<uri> {
     // The path the pieces of `parts` refer to when it is computed: it must outlive the assembly.
     std::string path;
     // A path without dot segments is what removing them would give.
-    const auto without_dot_segments = [&path](std::string_view p) -> detail::piece_list {
+    const auto without_dot_segments = [&path](std::string_view p) -> detail::piece {
         if (!detail::has_dot_segments(p)) {
-            return {detail::piece{p}};
+            return detail::piece{p};
         }
         path = detail::remove_dot_segments(p);
-        return {detail::piece{std::string_view{path}}};
+        return detail::piece{std::string_view{path}};
     };
     detail::uri_parts parts;
     if (ref.has_scheme() || ref.has_authority()) {

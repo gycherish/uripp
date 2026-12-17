@@ -184,9 +184,17 @@ public:
 
 private:
     friend struct detail::access;
+    friend class params_ref;
 
     /// The view of a query the library has validated, split and decoded by `rules`.
     constexpr params_view(std::string_view query, const query_rules& rules) noexcept : m_query{query}, m_rules{rules} {}
+
+    /// The parameter that starts `offset` bytes into the query; end() when none does.
+    [[nodiscard]] constexpr auto param_at(std::size_t offset) const noexcept -> iterator {
+        const bool starts_param = !empty() && offset <= m_query.size() &&
+            (offset == 0 || detail::is_param_separator(m_query[offset - 1], m_rules.semicolon_separator));
+        return starts_param ? iterator{m_query, offset, m_rules} : end();
+    }
 
     std::string_view m_query{};
     query_rules m_rules{};
