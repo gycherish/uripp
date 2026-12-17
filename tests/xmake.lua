@@ -39,6 +39,15 @@ target("conformance_test")
     add_files("conformance_test.cpp")
 target_end()
 
+add_requires("nlohmann_json 3.12.0")
+
+target("whatwg_difference_test")
+    gtest_target()
+    add_files("whatwg_difference_test.cpp")
+    add_packages("nlohmann_json")
+    add_defines(format('URIPP_URLTESTDATA="%s"', path.join(os.scriptdir(), "urltestdata.json"):gsub("\\", "/")))
+target_end()
+
 -- Each compile_pass_*.cpp differs from its compile_fail_*.cpp twin only in the code that must not compile, so that
 -- the failure has no other cause.
 target("compile_test")
